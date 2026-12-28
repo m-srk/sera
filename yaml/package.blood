@@ -1,7 +1,7 @@
 /// `sera_yaml`: connects `sera.Model` types to Blood's own `yaml` package.
 Package {
     name: "sera_yaml"
-    version: "0.2.0"
+    version: "0.3.0"
     caps: []
     deps: [
         Dep { name: "sera" }
