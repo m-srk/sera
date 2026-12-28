@@ -90,7 +90,16 @@ test "collections say where an error is" {
     assert why_of<Set<u8>>("[1,\"a\"]") == "[1]: expected an unsigned integer in range, found text"
 }
 
-test "omit_empty works on any map, and bigger arrays work" {
+@derive(sera.Model)
+pub struct Holes { @sera.Model(omit_empty) pub m: Map<u8, bool>, pub s: Set<u8> = Set.new() }
+
+test "omit_empty and defaults work with number keys and sets" {
+    let h = sera_json.decode<Holes>("{}")?
+    assert h.m.len() == 0 && h.s.len() == 0
+    assert sera_json.encode(h)? == "{\"s\":[]}"
+}
+
+test "bigger arrays and tuples work" {
     let big: [u16; 32] = [7u16; 32]
     let back = sera_cbor.decode<[u16; 32]>(sera_cbor.encode(big))?
     assert back[0] == 7 && back[31] == 7
