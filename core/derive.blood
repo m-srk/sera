@@ -1,29 +1,84 @@
 /// Compile-time code generation for `@derive(sera.Model)`.
 namespace sera
 
-/// Options for one field or enum variant, such as `@sera.Model(rename: "data", bytes)`.
+/// Options in `@sera.Model(..)`. Where each one goes:
+///
+/// - **Field:** `rename`, `alias`, `bytes`, `skip`, `omit_empty`, `put`, `take`
+/// - **Variant:** `rename`, `alias`
+/// - **Struct:** `rename_all`
+/// - **Enum:** `rename_all`, `rename_all_fields`, `tag`
+///
+/// `put` and `take` aren't listed below, because they name functions. They replace a field's own
+/// `sera.Model`, so its type doesn't need one:
+///
+///     fn put_id(x: std.Uuid, mut out: sera.Tape) { .. }
+///     fn take_id(mut c: sera.Cursor) -> std.Uuid from {} fails { sera.Bad } { .. }
+///
+///     @sera.Model(put: put_id, take: take_id) pub id: std.Uuid
 pub struct Attrs {
     /// The external name, instead of the declared one.
     pub rename: str = ""
-    /// Fields only: write this `Vec<u8>` as binary data, not as a sequence of numbers.
+    /// One more name that's accepted when reading.
+    pub alias: str = ""
+    /// Write this `Vec<u8>` as binary data, not as a sequence of numbers.
     pub bytes: bool = false
+    /// Never write or read this field. It needs a default, or to be an `Option`.
+    pub skip: bool = false
+    /// Leave out an `Option`, `str`, `Vec` or `Map` when it's empty. When it's missing, it's read
+    /// as empty, whatever default the field declares.
+    pub omit_empty: bool = false
+    /// Case for the names of a struct's fields or an enum's variants: `camelCase`, `PascalCase`,
+    /// `snake_case`, `SCREAMING_SNAKE_CASE`, `kebab-case`, `lowercase` or `UPPERCASE`. A `rename`
+    /// wins over it.
+    pub rename_all: str = ""
+    /// The same for the fields inside an enum's variants.
+    pub rename_all_fields: str = ""
+    /// Write the variant's name as a field with this name, next to the variant's own fields:
+    /// `{"type": "Circle", "radius": 1.0}` with `tag: "type"`.
+    pub tag: str = ""
 }
+
+@derive(Copy)
+priv enum Empty { No, Opt, Text, List, Table }
 
 priv struct Slot {
     priv field: std.meta.Field
     priv wire: str
+    priv alias: str
     priv blob: bool
+    priv skip: bool
+    /// How `omit_empty` tests this field.
+    priv omit: Empty
+    priv is_option: bool
+    priv put_fn: Option<std.meta.Def>
+    priv take_fn: Option<std.meta.Def>
 }
+
+/// The tag field of an enum with `tag`, and the variant's name to put in it.
+priv struct Tag { priv key: str, priv variant: str }
 
 priv fn refuse(field: str, reason: str) -> std.meta.Refused {
     std.meta.Refused { field: field.clone(), reason: reason.clone() }
 }
 
-priv fn wire_name(attrs: Vec<std.meta.AttrArg>, name: str) -> str fails { std.meta.Refused } {
-    if !std.meta.has_attr(attrs, "rename")? { return name.clone() }
-    let wire = std.meta.attr_str(attrs, "rename", "")?
-    if wire == "" { fail refuse(name, "`rename` must not be empty") }
-    wire
+/// Refuses an option in a place where it would do nothing.
+priv fn check_place(attrs: Vec<std.meta.AttrArg>, name: str, place: str, allowed: Vec<str>) fails { std.meta.Refused } {
+    for a in attrs {
+        if !allowed.contains(a.key) { fail refuse(name, "`${a.key}` doesn't go on ${place}") }
+    }
+}
+
+priv fn text_option(attrs: Vec<std.meta.AttrArg>, key: str, owner: str) -> str fails { std.meta.Refused } {
+    if !std.meta.has_attr(attrs, key)? { return "" }
+    let v = std.meta.attr_str(attrs, key, "")?
+    if v == "" { fail refuse(owner, "`${key}` must not be empty") }
+    v
+}
+
+priv fn wire_name(attrs: Vec<std.meta.AttrArg>, name: str, case: str) -> str fails { std.meta.Refused } {
+    let wire = text_option(attrs, "rename", name)?
+    if wire != "" { return wire }
+    in_case(name, case)
 }
 
 priv fn is_byte_vec(s: std.meta.Schema, ty: std.meta.Ty) -> bool {
@@ -31,123 +86,261 @@ priv fn is_byte_vec(s: std.meta.Schema, ty: std.meta.Ty) -> bool {
     std.meta.ty_node(s, item) is std.meta.TyNode.Scalar { kind: std.meta.Scalar.U8 }
 }
 
-priv fn slots_of(s: std.meta.Schema, fields: Vec<std.meta.Field>) -> Vec<Slot> fails { std.meta.Refused } {
+priv fn empty_kind(s: std.meta.Schema, ty: std.meta.Ty) -> Empty {
+    if std.meta.is_str(s, ty) { return .Text }
+    if std.meta.is_instance(s, ty, "std.Option", 1) { return .Opt }
+    if std.meta.is_instance(s, ty, "std.Vec", 1) { return .List }
+    if std.meta.is_instance(s, ty, "std.Map", 2) { return .Table }
+    .No
+}
+
+/// Adds a name that reading accepts, refusing one that's taken.
+priv fn claim(mut seen: Set<str>, name: str, owner: str, what: str) fails { std.meta.Refused } {
+    if name != "" && !seen.insert(name.clone()) { fail refuse(owner, "two ${what} have the external name `${name}`") }
+}
+
+priv fn slots_of(s: std.meta.Schema, fields: Vec<std.meta.Field>, case: str, tag: str) -> Vec<Slot> fails { std.meta.Refused } {
     let out: Vec<Slot> = []
     let seen: Set<str> = Set.new()
+    if tag != "" { seen.insert(tag.clone()) }
     for f in fields {
+        check_place(f.attrs, f.name, "a field", ["rename", "alias", "bytes", "skip", "omit_empty", "put", "take"])?
+        let kind = empty_kind(s, f.ty)
+        let is_option = kind is .Opt
+        let skip = std.meta.attr_bool(f.attrs, "skip")?
+        if skip {
+            if f.attrs.len() > 1 { fail refuse(f.name, "a field with `skip` takes no other option") }
+            if f.default is std.meta.Default.Required && !is_option {
+                fail refuse(f.name, "a field with `skip` needs a default, or to be an `Option`")
+            }
+            out.push(Slot { field: f.clone(), wire: "", alias: "", blob: false, skip, omit: .No, is_option, put_fn: .None, take_fn: .None })
+            continue
+        }
+        let put_fn = std.meta.attr_fn(f.attrs, "put")?
+        let take_fn = std.meta.attr_fn(f.attrs, "take")?
         if f.refined is .Some(_) { fail refuse(f.name, "`sera.Model` doesn't support refined types yet") }
-        let wire = wire_name(f.attrs, f.name)?
-        if !seen.insert(wire.clone()) { fail refuse(f.name, "two fields have the external name `${wire}`") }
+        let wire = wire_name(f.attrs, f.name, case)?
+        let alias = text_option(f.attrs, "alias", f.name)?
+        claim(mut seen, wire, f.name, "fields")?
+        claim(mut seen, alias, f.name, "fields")?
         let blob = std.meta.attr_bool(f.attrs, "bytes")?
         if blob && !is_byte_vec(s, f.ty) { fail refuse(f.name, "`bytes` needs a `Vec<u8>` field") }
-        out.push(Slot { field: f.clone(), wire, blob })
+        if blob && (put_fn.is_some() || take_fn.is_some()) { fail refuse(f.name, "`bytes` doesn't go together with `put` or `take`") }
+        let omit: Empty = if std.meta.attr_bool(f.attrs, "omit_empty")? { kind } else { .No }
+        if std.meta.attr_bool(f.attrs, "omit_empty")? {
+            if omit is .No { fail refuse(f.name, "`omit_empty` needs an `Option`, `str`, `Vec` or `Map` field") }
+            if f.default is std.meta.Default.Literal { value } && !(value is std.meta.Literal.Str { value: "" }) {
+                fail refuse(f.name, "`omit_empty` would turn an empty value into this default when it's read back")
+            }
+        }
+        out.push(Slot { field: f.clone(), wire, alias, blob, skip, omit, is_option, put_fn, take_fn })
     }
     out
 }
 
+/// Whether a missing value is filled in by the default the field declares, which only the
+/// language can compute (`= []`).
+priv fn is_computed(slot: Slot) -> bool {
+    slot.omit is .No && slot.field.default is std.meta.Default.Computed
+}
+
+priv fn not_empty(mut b: std.meta.Builder, s: std.meta.Schema, slot: Slot, v: std.meta.Expr) -> std.meta.Expr fails { std.meta.Refused } {
+    let path = match slot.omit {
+        .Opt => "sera.internal.has_value",
+        .Text => "sera.internal.has_text",
+        .List => "sera.internal.has_items",
+        _ => "sera.internal.has_entries",
+    }
+    let test_fn = std.meta.declared_use(s, path)?
+    quote { $(test_fn)($v) }
+}
+
 /// Writes a map of the fields. `ops` read them.
-priv fn put_record(mut b: std.meta.Builder, s: std.meta.Schema, slots: Vec<Slot>, ops: Vec<std.meta.Operand>) -> std.meta.Expr fails { std.meta.Refused } {
+priv fn put_record(mut b: std.meta.Builder, s: std.meta.Schema, slots: Vec<Slot>, ops: Vec<std.meta.Operand>, tag: Option<Tag>) -> std.meta.Expr fails { std.meta.Refused } {
     let map = std.meta.declared_use(s, "sera.internal.map")?
     let name = std.meta.declared_use(s, "sera.internal.name")?
     let blob = std.meta.declared_use(s, "sera.internal.blob")?
+    let one_if = std.meta.declared_use(s, "sera.internal.one_if")?
     let model = s.trait_def
     let out = std.meta.param(mut b, 1)
-    let count = slots.len()
-    let stmts: Vec<std.meta.Expr> = [quote { $(map)(mut $out, $count) }]
-    for i in 0..slots.len() {
-        let wire = std.meta.str_lit(mut b, slots[i].wire)
-        stmts.push(quote { $(name)(mut $out, $wire) })
-        let v = std.meta.read_op(mut b, ops[i])
-        stmts.push(if slots[i].blob { quote { $(blob)(mut $out, $v) } } else { quote { $model.put($v, mut $out) } })
+    let always: u64 = if tag.is_some() { 1 } else { 0 }
+    for slot in slots { if !slot.skip && slot.omit is .No { always += 1 } }
+    let count = std.meta.u64_lit(mut b, always)
+    let stmts: Vec<std.meta.Expr> = []
+    if tag is .Some(t) {
+        let key = std.meta.str_lit(mut b, t.key)
+        let variant = std.meta.str_lit(mut b, t.variant)
+        stmts.push(quote { $(name)(mut $out, $key) })
+        stmts.push(quote { $(name)(mut $out, $variant) })
     }
-    quote { ..$stmts; }
+    for i in 0..slots.len() {
+        let slot = slots[i].clone()
+        if slot.skip { continue }
+        let wire = std.meta.str_lit(mut b, slot.wire)
+        let v = std.meta.read_op(mut b, ops[i])
+        let write = if slot.put_fn is .Some(f) {
+            quote { $(f)($v, mut $out) }
+        } else if slot.blob {
+            quote { $(blob)(mut $out, $v) }
+        } else {
+            quote { $model.put($v, mut $out) }
+        }
+        let entry = quote { $(name)(mut $out, $wire); $write }
+        if slot.omit is .No {
+            stmts.push(entry)
+        } else {
+            let there = not_empty(mut b, s, slot, v)?
+            count = quote { $count + $(one_if)($there) }
+            stmts.push(quote { if $there { $entry } else { () } })
+        }
+    }
+    let head = quote { $(map)(mut $out, $count) }
+    let body: Vec<std.meta.Expr> = [head]
+    for st in stmts { body.push(st) }
+    quote { ..$body; }
 }
 
-/// Reads a map into `s.target`, or into its `variant`. Fields can come in any order.
-priv fn take_record(mut b: std.meta.Builder, s: std.meta.Schema, slots: Vec<Slot>, variant: str, variant_wire: str, tag: str) -> std.meta.Expr fails { std.meta.Refused } {
+/// Reads a map into `s.target`, or into its `variant`. Fields can come in any order. `inside` is
+/// what a path to a field starts with, and `mark` keeps the names of locals apart.
+priv fn take_record(mut b: std.meta.Builder, s: std.meta.Schema, slots: Vec<Slot>, variant: str, inside_text: str, mark: str) -> std.meta.Expr fails { std.meta.Refused } {
     let open_map = std.meta.declared_use(s, "sera.internal.open_map")?
     let key_fn = std.meta.declared_use(s, "sera.internal.key")?
     let same = std.meta.declared_use(s, "sera.internal.same")?
     let skip = std.meta.declared_use(s, "sera.internal.skip")?
     let fill = std.meta.declared_use(s, "sera.internal.fill")?
     let fill_blob = std.meta.declared_use(s, "sera.internal.fill_blob")?
+    let once = std.meta.declared_use(s, "sera.internal.once")?
+    let within = std.meta.declared_use(s, "sera.internal.within")?
     let finish = std.meta.declared_use(s, "sera.internal.finish")?
-    let finish_blob = std.meta.declared_use(s, "sera.internal.finish_blob")?
+    let finish_plain = std.meta.declared_use(s, "sera.internal.finish_plain")?
     let finish_or = std.meta.declared_use(s, "sera.internal.finish_or")?
+    let keep = std.meta.declared_use(s, "sera.internal.keep")?
     let opt = std.meta.declared_use(s, "std.Option")?
     let c = std.meta.param(mut b, 0)
-    let inside = std.meta.str_lit(mut b, variant_wire)
+    let inside = std.meta.str_lit(mut b, inside_text)
     let str_ty = std.meta.push_ty(mut b, std.meta.TyNode.Str)
     let u64_ty = std.meta.u64_ty(mut b)
     let steps: Vec<std.meta.Step> = []
-    let key_name = "key_".concat(tag)
-    let len_name = "len_".concat(tag)
+    let key_name = "key_".concat(mark)
+    let len_name = "len_".concat(mark)
+    let slot_name = "slot_".concat(mark)
     let chain = quote { $(skip)(mut $c)? }
     for k in 0..slots.len() {
         let i = slots.len() - 1 - k
+        if slots[i].skip { continue }
         let wire = std.meta.str_lit(mut b, slots[i].wire)
-        let slot = std.meta.local(mut b, std.meta.numbered("slot_".concat(tag), i))
+        let slot = std.meta.local(mut b, std.meta.numbered(slot_name, i))
         let key = std.meta.local(mut b, key_name)
-        let read = if slots[i].blob {
+        let read = if slots[i].take_fn is .Some(f) {
+            quote {
+                $(once)($c, $slot, $wire, $inside)?;
+                $slot = $opt.Some { value: try { $(f)(mut $c)? } catch { e => fail $(within)(e, $wire, $inside) } }
+            }
+        } else if slots[i].blob {
             quote { $(fill_blob)(mut $c, mut $slot, $wire, $inside)? }
         } else {
             quote { $(fill)(mut $c, mut $slot, $wire, $inside)? }
         }
-        chain = quote { if $(same)($key, $wire) { $read } else { $chain } }
+        let hit = quote { $(same)($key, $wire) }
+        if slots[i].alias != "" {
+            let alias = std.meta.str_lit(mut b, slots[i].alias)
+            hit = quote { $hit || $(same)($key, $alias) }
+        }
+        chain = quote { if $hit { $read } else { $chain } }
     }
     for i in 0..slots.len() {
+        if slots[i].skip { continue }
         let ty = std.meta.push_ty(mut b, std.meta.TyNode.Named { def: opt, args: [slots[i].field.ty] })
-        steps.push(std.meta.Step.Let { name: std.meta.numbered("slot_".concat(tag), i), ty, value: quote { $opt.None {} } })
+        steps.push(std.meta.Step.Let { name: std.meta.numbered(slot_name, i), ty, value: quote { $opt.None {} } })
     }
     steps.push(std.meta.Step.Let { name: len_name.clone(), ty: u64_ty, value: quote { $(open_map)(mut $c)? } })
     let len = std.meta.local(mut b, len_name)
     let body = std.meta.let_expr(mut b, key_name, str_ty, quote { $(key_fn)(mut $c)? }, chain)
     steps.push(std.meta.Step.Do { expr: quote { for _: u64 in 0u64..$len { $body } } })
     let inits: Vec<std.meta.FieldInit> = []
+    let computed: Vec<u64> = []
     for i in 0..slots.len() {
+        if is_computed(slots[i]) { computed.push(i); continue }
         let wire = std.meta.str_lit(mut b, slots[i].wire)
-        let slot = std.meta.local(mut b, std.meta.numbered("slot_".concat(tag), i))
-        let value = match slots[i].field.default {
-            std.meta.Default.Literal { value } => {
-                let lit = std.meta.push_expr(mut b, std.meta.ExprNode.Lit { lit: value.clone() })
-                quote { $(finish_or)(move $slot, $lit) }
-            },
-            std.meta.Default.Computed => fail refuse(slots[i].field.name, "`sera.Model` only supports a default that is a plain literal"),
-            std.meta.Default.Required => if slots[i].blob {
-                quote { $(finish_blob)($c, move $slot, $wire, $inside)? }
-            } else {
-                quote { $(finish)($c, move $slot, $wire, $inside)? }
-            },
+        let slot = std.meta.local(mut b, std.meta.numbered(slot_name, i))
+        // What a missing field becomes, when that's known here.
+        let fallback: Option<std.meta.Expr> = if !(slots[i].omit is .No) {
+            .Some(empty_value(mut b, s, slots[i].omit)?)
+        } else if slots[i].field.default is std.meta.Default.Literal { value: lit } {
+            .Some(std.meta.push_expr(mut b, std.meta.ExprNode.Lit { lit: lit.clone() }))
+        } else if slots[i].is_option {
+            .Some(quote { $opt.None {} })
+        } else {
+            .None
         }
-        let name = std.meta.numbered("done_".concat(tag), i)
+        let value = if fallback is .Some(other) {
+            if slots[i].skip { other } else { quote { $(finish_or)(move $slot, $other) } }
+        } else if slots[i].blob || slots[i].take_fn.is_some() {
+            quote { $(finish_plain)($c, move $slot, $wire, $inside)? }
+        } else {
+            quote { $(finish)($c, move $slot, $wire, $inside)? }
+        }
+        let name = std.meta.numbered("done_".concat(mark), i)
         steps.push(std.meta.Step.Let { name: name.clone(), ty: slots[i].field.ty, value })
         inits.push(std.meta.FieldInit { name: slots[i].field.name.clone(), value: std.meta.local(mut b, name) })
     }
     let target = s.target
-    let built = if variant == "" {
-        quote { $target { ..$inits } }
-    } else if slots.len() > 0 && slots[0].field.name == "0" {
-        std.meta.positional_variant(mut b, target, variant, inits)
-    } else {
-        quote { $target.$variant { ..$inits } }
+    if computed.len() == 0 { return std.meta.seq(mut b, steps, build(mut b, target, variant, move inits)) }
+    // Leaving a field out makes the language fill in its default. What was read replaces it.
+    let self_ty = std.meta.push_ty(mut b, std.meta.TyNode.SelfType)
+    let whole_name = "whole_".concat(mark)
+    let whole = std.meta.local(mut b, whole_name)
+    if variant == "" {
+        steps.push(std.meta.Step.Let { name: whole_name, ty: self_ty, value: build(mut b, target, variant, move inits) })
+        for i in computed {
+            if slots[i].skip { continue }
+            let field = slots[i].field.name.clone()
+            let slot = std.meta.local(mut b, std.meta.numbered(slot_name, i))
+            steps.push(std.meta.Step.Do { expr: quote { $(keep)(mut $whole.$field, move $slot) } })
+        }
+        return std.meta.seq(mut b, steps, quote { move $whole })
     }
-    std.meta.seq(mut b, steps, built)
+    fail refuse(slots[computed[0]].field.name, "in a variant, `sera.Model` only supports a default that is a plain literal")
+}
+
+priv fn empty_value(mut b: std.meta.Builder, s: std.meta.Schema, kind: Empty) -> std.meta.Expr fails { std.meta.Refused } {
+    let opt = std.meta.declared_use(s, "std.Option")?
+    let no_items = std.meta.declared_use(s, "sera.internal.no_items")?
+    let no_entries = std.meta.declared_use(s, "sera.internal.no_entries")?
+    match kind {
+        .Opt => quote { $opt.None {} },
+        .Text => std.meta.str_lit(mut b, ""),
+        .List => quote { $(no_items)() },
+        _ => quote { $(no_entries)() },
+    }
+}
+
+priv fn build(mut b: std.meta.Builder, target: std.meta.Def, variant: str, move inits: Vec<std.meta.FieldInit>) -> std.meta.Expr {
+    if variant == "" { return quote { $target { ..$inits } } }
+    if inits.len() > 0 && inits[0].name == "0" { return std.meta.positional_variant(mut b, target, variant, inits) }
+    quote { $target.$variant { ..$inits } }
 }
 
 priv fn model_impl(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Refused } {
     std.meta.check_target_non_linear(s)?
-    if std.meta.def_attrs(s, s.target).len() != 0 { fail refuse("", "`@sera.Model(..)` goes on fields and variants, not on the type") }
     let enter = std.meta.declared_use(s, "sera.internal.enter")?
     let leave = std.meta.declared_use(s, "sera.internal.leave")?
     let bad = std.meta.declared_use(s, "sera.Bad")?
+    let head = std.meta.def_attrs(s, s.target)
+    let case = case_option(head, "rename_all")?
     let b = std.meta.builder(s)
     let c = std.meta.param(mut b, 0)
     let (put, read) = match std.meta.def_info(s, s.target).shape {
         std.meta.DefShape.Struct { fields, .. } => {
-            let slots = slots_of(s, fields)?
-            (put_record(mut b, s, slots, std.meta.struct_ops(0, fields))?, take_record(mut b, s, slots, "", "", "")?)
+            check_place(head, "", "a struct", ["rename_all"])?
+            let slots = slots_of(s, fields, case, "")?
+            (put_record(mut b, s, slots, std.meta.struct_ops(0, fields), .None)?, take_record(mut b, s, slots, "", "", "")?)
         },
-        std.meta.DefShape.Enum { variants, .. } => enum_bodies(mut b, s, variants)?,
+        std.meta.DefShape.Enum { variants, .. } => {
+            check_place(head, "", "an enum", ["rename_all", "rename_all_fields", "tag"])?
+            let tag = text_option(head, "tag", "")?
+            enum_bodies(mut b, s, variants, case, case_option(head, "rename_all_fields")?, tag)?
+        },
         _ => fail refuse("", "`sera.Model` needs a struct or an enum"),
     }
     let take = quote {
@@ -165,57 +358,83 @@ priv fn model_impl(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.R
     ])
 }
 
-/// A variant without fields is its name. One with fields is a one-entry map from its name.
-priv fn enum_bodies(mut b: std.meta.Builder, s: std.meta.Schema, variants: Vec<std.meta.Variant>) -> (std.meta.Expr, std.meta.Expr) fails { std.meta.Refused } {
+/// Without `tag`, a variant without fields is its name, and one with fields is a one-entry map
+/// from its name. With `tag`, every variant is a map that has its name in the tag field.
+priv fn enum_bodies(mut b: std.meta.Builder, s: std.meta.Schema, variants: Vec<std.meta.Variant>, case: str, field_case: str, tag: str) -> (std.meta.Expr, std.meta.Expr) fails { std.meta.Refused } {
     let map = std.meta.declared_use(s, "sera.internal.map")?
     let name_fn = std.meta.declared_use(s, "sera.internal.name")?
     let is_bare = std.meta.declared_use(s, "sera.internal.is_bare")?
     let open_variant = std.meta.declared_use(s, "sera.internal.open_variant")?
+    let find_tag = std.meta.declared_use(s, "sera.internal.find_tag")?
     let expect_shape = std.meta.declared_use(s, "sera.internal.expect_shape")?
     let no_variant = std.meta.declared_use(s, "sera.internal.no_variant")?
     let same = std.meta.declared_use(s, "sera.internal.same")?
+    let skip = std.meta.declared_use(s, "sera.internal.skip")?
     let target = s.target
     let x = std.meta.param(mut b, 0)
     let c = std.meta.param(mut b, 0)
     let out = std.meta.param(mut b, 1)
+    let tag_key = std.meta.str_lit(mut b, tag)
     let arms: Vec<std.meta.MatchArm> = []
     let seen: Set<str> = Set.new()
     let unknown_tag = std.meta.local(mut b, "variant_tag")
-    let chain = quote { fail $(no_variant)($c, $unknown_tag) }
+    let chain = quote { fail $(no_variant)($c, $unknown_tag, $tag_key) }
     for k in 0..variants.len() {
         let i = variants.len() - 1 - k
         let v = variants[i]
-        if std.meta.attr_bool(v.attrs, "bytes")? { fail refuse(v.name, "`bytes` goes on a field, not on a variant") }
-        let wire = wire_name(v.attrs, v.name)?
-        if !seen.insert(wire.clone()) { fail refuse(v.name, "two variants have the external name `${wire}`") }
+        check_place(v.attrs, v.name, "a variant", ["rename", "alias"])?
+        let wire = wire_name(v.attrs, v.name, case)?
+        let alias = text_option(v.attrs, "alias", v.name)?
+        claim(mut seen, wire, v.name, "variants")?
+        claim(mut seen, alias, v.name, "variants")?
         let text = std.meta.str_lit(mut b, wire)
-        let slots = slots_of(s, v.fields)?
+        let slots = slots_of(s, v.fields, field_case, tag)?
         let bare = slots.len() == 0
         let pat = std.meta.variant_bind_pat(mut b, target, v.name, "f_", v.fields)
-        let write = if bare {
+        let ops = std.meta.local_ops("f_", v.fields)
+        let write = if tag != "" {
+            put_record(mut b, s, slots, ops, .Some(Tag { key: tag.clone(), variant: wire.clone() }))?
+        } else if bare {
             quote { $(name_fn)(mut $out, $text) }
         } else {
-            let record = put_record(mut b, s, slots, std.meta.local_ops("f_", v.fields))?
+            let record = put_record(mut b, s, slots, ops, .None)?
             quote { $(map)(mut $out, 1u64); $(name_fn)(mut $out, $text); $record }
         }
         arms.push(std.meta.arm(mut b, pat, write))
         let name = v.name.clone()
-        let make = if bare { std.meta.enum_unit(mut b, target, name) } else { take_record(mut b, s, slots, name, wire, std.meta.numbered("v", i).concat("_"))? }
-        let tag = std.meta.local(mut b, "variant_tag")
-        let is_name = std.meta.local(mut b, "variant_bare")
-        chain = quote { if $(same)($tag, $text) { $(expect_shape)($c, $is_name, $bare, $text)?; $make } else { $chain } }
+        let mark = std.meta.numbered("v", i).concat("_")
+        let inside = if tag != "" { "" } else { wire.clone() }
+        let make = if bare { std.meta.enum_unit(mut b, target, name) } else { take_record(mut b, s, slots, name, inside, mark)? }
+        let found = std.meta.local(mut b, "variant_tag")
+        let hit = quote { $(same)($found, $text) }
+        if alias != "" {
+            let other = std.meta.str_lit(mut b, alias)
+            hit = quote { $hit || $(same)($found, $other) }
+        }
+        let read = if tag == "" {
+            let is_name = std.meta.local(mut b, "variant_bare")
+            quote { $(expect_shape)($c, $is_name, $bare, $text)?; $make }
+        } else if bare {
+            quote { $(skip)(mut $c)?; $make }
+        } else {
+            make
+        }
+        chain = quote { if $hit { $read } else { $chain } }
     }
     let str_ty = std.meta.push_ty(mut b, std.meta.TyNode.Str)
     let bool_ty = std.meta.push_ty(mut b, std.meta.TyNode.Bool)
-    let steps: Vec<std.meta.Step> = [
-        std.meta.Step.Let { name: "variant_bare", ty: bool_ty, value: quote { $(is_bare)($c) } },
-        std.meta.Step.Let { name: "variant_tag", ty: str_ty, value: quote { $(open_variant)(mut $c)? } },
-    ]
+    let steps: Vec<std.meta.Step> = []
+    if tag == "" {
+        steps.push(std.meta.Step.Let { name: "variant_bare", ty: bool_ty, value: quote { $(is_bare)($c) } })
+        steps.push(std.meta.Step.Let { name: "variant_tag", ty: str_ty, value: quote { $(open_variant)(mut $c)? } })
+    } else {
+        steps.push(std.meta.Step.Let { name: "variant_tag", ty: str_ty, value: quote { $(find_tag)($c, $tag_key)? } })
+    }
     (quote { match $x { ..$arms } }, std.meta.seq(mut b, steps, chain))
 }
 
 /// The deriver behind `@derive(sera.Model)`.
-@budget(max_steps: 2000000)
+@budget(max_steps: 5000000)
 pub fn derive_model(s: std.meta.Schema) -> std.meta.DerivePlan {
     try { model_impl(s)? } catch { std.meta.Refused { field, reason } => std.meta.DerivePlan.Refuse { field, reason } }
 }

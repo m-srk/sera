@@ -39,12 +39,35 @@ pub fn finish<T: sera.Model>(c: sera.Cursor, move slot: Option<T>, field: str, i
     }
 }
 
-pub fn finish_blob(c: sera.Cursor, move slot: Option<Vec<u8>>, field: str, inside: str) -> Vec<u8> fails { sera.Bad } {
+/// For a field whose type doesn't say what a missing one becomes.
+pub fn finish_plain<T>(c: sera.Cursor, move slot: Option<T>, field: str, inside: str) -> T fails { sera.Bad } {
     match move slot {
         .Some(v) => v,
         .None => fail wrong(c, inside, "a field `${field}`"),
     }
 }
+
+pub fn once<T>(c: sera.Cursor, slot: Option<T>, field: str, inside: str) fails { sera.Bad } {
+    if slot.is_some() { fail wrong(c, inside, "`${field}` only once") }
+}
+
+pub fn within(b: sera.Bad, field: str, inside: str) -> sera.Bad { b.within(field).within(inside) }
+
+/// Puts what was read, if anything, over the default.
+pub fn keep<T>(mut place: T, move slot: Option<T>) {
+    match move slot {
+        .Some(v) => place = v,
+        .None => {},
+    }
+}
+
+pub fn one_if(there: bool) -> u64 { if there { 1 } else { 0 } }
+pub fn has_value<T>(v: Option<T>) -> bool { v.is_some() }
+pub fn has_text(v: str) -> bool { v != "" }
+pub fn has_items<T>(v: Vec<T>) -> bool { v.len() > 0 }
+pub fn has_entries<K, V>(v: Map<K, V>) -> bool { v.len() > 0 }
+pub fn no_items<T>() -> Vec<T> { [] }
+pub fn no_entries<K: Eq + std.Hash, V>() -> Map<K, V> { Map.new() }
 
 pub fn finish_or<T>(move slot: Option<T>, move fallback: T) -> T {
     match move slot {
@@ -68,6 +91,8 @@ pub fn expect_shape(c: sera.Cursor, bare: bool, want: bool, variant: str) fails 
     }
 }
 
-pub fn no_variant(c: sera.Cursor, tag: str) -> sera.Bad {
-    sera.Bad { at: c.pos(), expected: "a known variant", found: "`${tag}`" }
+pub fn no_variant(c: sera.Cursor, tag: str, key: str) -> sera.Bad {
+    sera.Bad { at: c.pos(), path: key.clone(), expected: "a known variant", found: "`${tag}`" }
 }
+
+pub fn find_tag(c: sera.Cursor, key: str) -> str fails { sera.Bad } { c.find_text(key)? }

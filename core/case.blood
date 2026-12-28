@@ -1,0 +1,64 @@
+/// Names in another case, for `rename_all`.
+namespace sera
+
+priv fn case_option(attrs: Vec<std.meta.AttrArg>, key: str) -> str fails { std.meta.Refused } {
+    let case = text_option(attrs, key, "")?
+    match case {
+        "" | "camelCase" | "PascalCase" | "snake_case" | "SCREAMING_SNAKE_CASE" | "kebab-case" | "lowercase" | "UPPERCASE" => case,
+        _ => fail refuse("", "`${key}` doesn't know the case `${case}`"),
+    }
+}
+
+priv fn is_upper(c: u8) -> bool { c >= 'A' && c <= 'Z' }
+priv fn is_lower(c: u8) -> bool { c >= 'a' && c <= 'z' }
+
+/// The words in `user_id`, `UserId` or `HTTPServer` (`HTTP` and `Server`).
+priv fn words(name: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let n = name.len()
+    let start: u64 = 0
+    for i in 0..n {
+        let c = name.byte(i)
+        if c == '_' {
+            if i > start { out.push(name[start..i].clone()) }
+            start = i + 1
+            continue
+        }
+        if i > start && is_upper(c) {
+            let after_word = !is_upper(name.byte(i - 1))
+            let starts_word = i + 1 < n && is_lower(name.byte(i + 1))
+            if after_word || starts_word {
+                out.push(name[start..i].clone())
+                start = i
+            }
+        }
+    }
+    if n > start { out.push(name[start..n].clone()) }
+    out
+}
+
+priv fn capital(word: str) -> str { word[0..1].upper().concat(word[1..].lower()) }
+
+priv fn in_case(name: str, case: str) -> str {
+    match case {
+        "" => return name.clone(),
+        "lowercase" => return name.lower(),
+        "UPPERCASE" => return name.upper(),
+        _ => {},
+    }
+    let parts = words(name)
+    // A tuple variant's fields are "0", "1" and so on, and stay that way.
+    if parts.len() == 0 { return name.clone() }
+    let out = ""
+    for i in 0..parts.len() {
+        let word = parts[i]
+        match case {
+            "camelCase" => out.push(if i == 0 { word.lower() } else { capital(word) }),
+            "PascalCase" => out.push(capital(word)),
+            "kebab-case" => { if i > 0 { out.push("-") }; out.push(word.lower()) },
+            "snake_case" => { if i > 0 { out.push("_") }; out.push(word.lower()) },
+            _ => { if i > 0 { out.push("_") }; out.push(word.upper()) },
+        }
+    }
+    out
+}

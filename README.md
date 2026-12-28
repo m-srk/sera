@@ -39,14 +39,54 @@ Dep { name: "sera_msgpack", source: .Git { url: "https://github.com/m-srk/sera",
 Dep { name: "sera_json", source: .Git { url: "https://github.com/m-srk/sera", tag: "v0.2.0", path: "json" } }
 ```
 
-TOML and YAML are newer than v0.2.0. Until the next version, write `branch: "main"` instead of `tag: "v0.2.0"` for all the Sera packages you use.
+TOML, YAML and most options below are newer than v0.2.0. Until the next version, write `branch: "main"` instead of `tag: "v0.2.0"` for all the Sera packages you use.
 
 ## What the derive covers
 
 - **Types:** structs and enums made of integers, floats, `bool`, `str`, `Vec`, `Option`, `Box`, `Map<str, T>` and other types that derive `sera.Model`, including types that contain themselves and generic ones such as `Page<T>`.
-- **Options:** `rename` on fields and variants. `bytes` on a `Vec<u8>` field makes it binary data instead of a list of numbers.
-- **Reading:** fields can come in any order, and unknown ones are skipped. A missing `Option` is `.None`, and a missing field with a literal default gets that default. A repeated field fails.
-- **Enums:** a variant without fields is its name. One with fields is a one-entry map from its name.
+- **Reading:** fields can come in any order, and unknown ones are skipped. A missing `Option` is `.None`, and a missing field with a default gets that default. A repeated field fails.
+- **Enums:** a variant without fields is its name. One with fields is a one-entry map from its name. `tag` changes that.
+
+## Options
+
+```blood
+@derive(sera.Model)
+@sera.Model(tag: "type", rename_all: "snake_case")
+pub enum Event {
+    Ping
+    UserJoined {
+        @sera.Model(put: put_id, take: take_id) id: std.Uuid
+        @sera.Model(alias: "nick") name: str
+        @sera.Model(omit_empty) roles: Vec<str>
+    }
+}
+```
+
+`.Ping` is `{"type":"ping"}` in JSON, and the other variant looks like `{"type":"user_joined","id":"..","name":".."}`.
+
+| Option | Goes on | What it does |
+|---|---|---|
+| `rename: "x"` | field, variant | Uses another external name |
+| `alias: "x"` | field, variant | Accepts one more name when reading |
+| `rename_all: "camelCase"` | struct, enum | Changes the case of all field or variant names. Also `PascalCase`, `snake_case`, `SCREAMING_SNAKE_CASE`, `kebab-case`, `lowercase`, `UPPERCASE` |
+| `rename_all_fields: ".."` | enum | The same for the fields inside variants |
+| `tag: "type"` | enum | Puts the variant's name in a field, next to its other fields |
+| `omit_empty` | `Option`, `str`, `Vec` or `Map` field | Leaves it out when it's empty |
+| `skip` | field | Never writes or reads it. Needs a default or an `Option` |
+| `bytes` | `Vec<u8>` field | Binary data instead of a list of numbers |
+| `put: f`, `take: g` | field | Uses your functions, for types that aren't yours |
+
+The functions for `put` and `take` look like this:
+
+```blood
+fn put_id(x: std.Uuid, mut out: sera.Tape) { out.move_text("$x") }
+
+fn take_id(mut c: sera.Cursor) -> std.Uuid from {} fails { sera.Bad } {
+    let at = c.pos()
+    let text = c.take_text()?
+    try { std.Uuid.parse(text)? } catch { _ => fail sera.Bad { at, expected: "a UUID" } }
+}
+```
 
 ## Errors
 
@@ -64,7 +104,8 @@ let order = try { sera_json.decode<Order>(text)? } catch {
 ## Limits
 
 - `bytes` fields are lists of numbers in JSON, TOML and YAML. Only MessagePack and CBOR have a binary type here.
-- No refined types, MessagePack timestamps or CBOR tags.
+- No tuples, fixed-size arrays, sets, maps with keys that aren't text, refined types, MessagePack timestamps or CBOR tags.
+- In an enum variant, a default has to be a plain literal.
 
 ## Format notes
 

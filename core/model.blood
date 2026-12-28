@@ -6,13 +6,16 @@ namespace sera
 ///
 /// `@derive(sera.Model)` writes all three for a struct or an enum. See [[Attrs]] for its options.
 @deriver(sera.derive_model, attrs: sera.Attrs, uses: [
-    sera.Bad, std.Option, std.Vec,
-    sera.internal.map, sera.internal.name, sera.internal.blob,
+    sera.Bad, std.Option, std.Vec, std.Map,
+    sera.internal.map, sera.internal.name, sera.internal.blob, sera.internal.one_if,
+    sera.internal.has_value, sera.internal.has_text, sera.internal.has_items, sera.internal.has_entries,
     sera.internal.enter, sera.internal.leave, sera.internal.open_map, sera.internal.key,
     sera.internal.same, sera.internal.skip, sera.internal.fill, sera.internal.fill_blob,
-    sera.internal.finish, sera.internal.finish_blob, sera.internal.finish_or,
-    sera.internal.is_bare, sera.internal.open_variant, sera.internal.expect_shape,
-    sera.internal.no_variant,
+    sera.internal.once, sera.internal.within, sera.internal.keep,
+    sera.internal.finish, sera.internal.finish_plain, sera.internal.finish_or,
+    sera.internal.no_items, sera.internal.no_entries,
+    sera.internal.is_bare, sera.internal.open_variant, sera.internal.find_tag,
+    sera.internal.expect_shape, sera.internal.no_variant,
 ])
 pub trait Model {
     fn put(x: Self, mut out: Tape);

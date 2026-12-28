@@ -229,3 +229,41 @@ pub fn Cursor.skip(mut c: Cursor) fails { Bad } {
 
 /// Whether the next token is `Text`.
 pub fn Cursor.at_text(c: Cursor) -> bool { c.at < c.tokens.len() && c.tokens[c.at] is .Text(_) }
+
+/// The index after the whole value at `at`.
+priv fn Cursor.after(c: Cursor, at: u64) -> u64 {
+    let i = at
+    let pending: u64 = 1
+    while pending > 0 && i < c.tokens.len() {
+        pending -= 1
+        match c.tokens[i] {
+            .Seq(n) => pending += n,
+            .Map(n) => pending += 2 * n,
+            _ => {},
+        }
+        i += 1
+    }
+    i
+}
+
+/// The text in the field `key` of the map that comes next, wherever it is in that map. Reads
+/// ahead without moving.
+pub fn Cursor.find_text(c: Cursor, key: str) -> str fails { Bad } {
+    if c.at >= c.tokens.len() { fail c.bad("a map") }
+    let .Map(n) = c.tokens[c.at] else { fail c.bad("a map") }
+    let found: Option<str> = .None
+    let i = c.at + 1
+    for _ in 0..n {
+        if i + 1 >= c.tokens.len() { fail Bad { at: i, expected: "a field" } }
+        if c.tokens[i] is .Text(k) && k == key {
+            if found.is_some() { fail Bad { at: i, expected: "`$key` only once" } }
+            let .Text(v) = c.tokens[i + 1] else {
+                fail Bad { at: i + 1, path: key.clone(), expected: "text", found: describe(c.tokens[i + 1]) }
+            }
+            found = .Some(v.clone())
+        }
+        i = c.after(i + 1)
+    }
+    let .Some(text) = found else { fail Bad { at: c.at, expected: "a field `$key`" } }
+    text
+}

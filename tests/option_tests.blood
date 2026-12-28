@@ -1,0 +1,279 @@
+/// The options in `@sera.Model(..)`. `std.Json` has some of the same ones, and has to agree.
+namespace sera_tests
+
+@derive(sera.Model, std.Json)
+@sera.Model(rename_all: "camelCase") @std.Json(rename_all: "camelCase")
+pub struct InCamel {
+    pub user_id: u8, pub HTTPServer: u8, pub maxIdle2Time: u8, pub x: u8, pub _lead: u8, pub a__b: u8, pub v2_ok: u8,
+    @sera.Model(rename: "Kept") @std.Json(rename: "Kept") pub other_one: u8
+}
+
+@derive(sera.Model, std.Json)
+@sera.Model(rename_all: "camelCase", rename_all_fields: "camelCase") @std.Json(rename_all: "camelCase", rename_all_fields: "camelCase")
+pub enum KindCamel { NotFound, HTTPError { status_code: u16 }, V2(u8) }
+
+@derive(sera.Model, std.Json)
+@sera.Model(rename_all: "PascalCase") @std.Json(rename_all: "PascalCase")
+pub struct InPascal {
+    pub user_id: u8, pub HTTPServer: u8, pub maxIdle2Time: u8, pub x: u8, pub _lead: u8, pub a__b: u8, pub v2_ok: u8,
+    @sera.Model(rename: "Kept") @std.Json(rename: "Kept") pub other_one: u8
+}
+
+@derive(sera.Model, std.Json)
+@sera.Model(rename_all: "PascalCase", rename_all_fields: "PascalCase") @std.Json(rename_all: "PascalCase", rename_all_fields: "PascalCase")
+pub enum KindPascal { NotFound, HTTPError { status_code: u16 }, V2(u8) }
+
+@derive(sera.Model, std.Json)
+@sera.Model(rename_all: "snake_case") @std.Json(rename_all: "snake_case")
+pub struct InSnake {
+    pub user_id: u8, pub HTTPServer: u8, pub maxIdle2Time: u8, pub x: u8, pub _lead: u8, pub a__b: u8, pub v2_ok: u8,
+    @sera.Model(rename: "Kept") @std.Json(rename: "Kept") pub other_one: u8
+}
+
+@derive(sera.Model, std.Json)
+@sera.Model(rename_all: "snake_case", rename_all_fields: "snake_case") @std.Json(rename_all: "snake_case", rename_all_fields: "snake_case")
+pub enum KindSnake { NotFound, HTTPError { status_code: u16 }, V2(u8) }
+
+@derive(sera.Model, std.Json)
+@sera.Model(rename_all: "SCREAMING_SNAKE_CASE") @std.Json(rename_all: "SCREAMING_SNAKE_CASE")
+pub struct InScream {
+    pub user_id: u8, pub HTTPServer: u8, pub maxIdle2Time: u8, pub x: u8, pub _lead: u8, pub a__b: u8, pub v2_ok: u8,
+    @sera.Model(rename: "Kept") @std.Json(rename: "Kept") pub other_one: u8
+}
+
+@derive(sera.Model, std.Json)
+@sera.Model(rename_all: "SCREAMING_SNAKE_CASE", rename_all_fields: "SCREAMING_SNAKE_CASE") @std.Json(rename_all: "SCREAMING_SNAKE_CASE", rename_all_fields: "SCREAMING_SNAKE_CASE")
+pub enum KindScream { NotFound, HTTPError { status_code: u16 }, V2(u8) }
+
+@derive(sera.Model, std.Json)
+@sera.Model(rename_all: "kebab-case") @std.Json(rename_all: "kebab-case")
+pub struct InKebab {
+    pub user_id: u8, pub HTTPServer: u8, pub maxIdle2Time: u8, pub x: u8, pub _lead: u8, pub a__b: u8, pub v2_ok: u8,
+    @sera.Model(rename: "Kept") @std.Json(rename: "Kept") pub other_one: u8
+}
+
+@derive(sera.Model, std.Json)
+@sera.Model(rename_all: "kebab-case", rename_all_fields: "kebab-case") @std.Json(rename_all: "kebab-case", rename_all_fields: "kebab-case")
+pub enum KindKebab { NotFound, HTTPError { status_code: u16 }, V2(u8) }
+
+@derive(sera.Model, std.Json)
+@sera.Model(rename_all: "lowercase") @std.Json(rename_all: "lowercase")
+pub struct InLower {
+    pub user_id: u8, pub HTTPServer: u8, pub maxIdle2Time: u8, pub x: u8, pub _lead: u8, pub a__b: u8, pub v2_ok: u8,
+    @sera.Model(rename: "Kept") @std.Json(rename: "Kept") pub other_one: u8
+}
+
+@derive(sera.Model, std.Json)
+@sera.Model(rename_all: "lowercase", rename_all_fields: "lowercase") @std.Json(rename_all: "lowercase", rename_all_fields: "lowercase")
+pub enum KindLower { NotFound, HTTPError { status_code: u16 }, V2(u8) }
+
+@derive(sera.Model, std.Json)
+@sera.Model(rename_all: "UPPERCASE") @std.Json(rename_all: "UPPERCASE")
+pub struct InUpper {
+    pub user_id: u8, pub HTTPServer: u8, pub maxIdle2Time: u8, pub x: u8, pub _lead: u8, pub a__b: u8, pub v2_ok: u8,
+    @sera.Model(rename: "Kept") @std.Json(rename: "Kept") pub other_one: u8
+}
+
+@derive(sera.Model, std.Json)
+@sera.Model(rename_all: "UPPERCASE", rename_all_fields: "UPPERCASE") @std.Json(rename_all: "UPPERCASE", rename_all_fields: "UPPERCASE")
+pub enum KindUpper { NotFound, HTTPError { status_code: u16 }, V2(u8) }
+
+test "every case matches std.Json, and reads back" {
+    let sCamel = InCamel { user_id: 1, HTTPServer: 2, maxIdle2Time: 3, x: 4, _lead: 5, a__b: 6, v2_ok: 7, other_one: 8 }
+    assert sera_json.encode(sCamel)? == std.json.encode(sCamel)
+    assert sera_json.encode(sera_json.decode<InCamel>(std.json.encode(sCamel))?)? == std.json.encode(sCamel)
+    let kCamel: Vec<KindCamel> = [.NotFound, .HTTPError { status_code: 9 }, .V2(1)]
+    assert sera_json.encode(kCamel)? == std.json.encode(kCamel)
+    assert sera_json.encode(sera_json.decode<Vec<KindCamel>>(std.json.encode(kCamel))?)? == std.json.encode(kCamel)
+    let sPascal = InPascal { user_id: 1, HTTPServer: 2, maxIdle2Time: 3, x: 4, _lead: 5, a__b: 6, v2_ok: 7, other_one: 8 }
+    assert sera_json.encode(sPascal)? == std.json.encode(sPascal)
+    assert sera_json.encode(sera_json.decode<InPascal>(std.json.encode(sPascal))?)? == std.json.encode(sPascal)
+    let kPascal: Vec<KindPascal> = [.NotFound, .HTTPError { status_code: 9 }, .V2(1)]
+    assert sera_json.encode(kPascal)? == std.json.encode(kPascal)
+    assert sera_json.encode(sera_json.decode<Vec<KindPascal>>(std.json.encode(kPascal))?)? == std.json.encode(kPascal)
+    let sSnake = InSnake { user_id: 1, HTTPServer: 2, maxIdle2Time: 3, x: 4, _lead: 5, a__b: 6, v2_ok: 7, other_one: 8 }
+    assert sera_json.encode(sSnake)? == std.json.encode(sSnake)
+    assert sera_json.encode(sera_json.decode<InSnake>(std.json.encode(sSnake))?)? == std.json.encode(sSnake)
+    let kSnake: Vec<KindSnake> = [.NotFound, .HTTPError { status_code: 9 }, .V2(1)]
+    assert sera_json.encode(kSnake)? == std.json.encode(kSnake)
+    assert sera_json.encode(sera_json.decode<Vec<KindSnake>>(std.json.encode(kSnake))?)? == std.json.encode(kSnake)
+    let sScream = InScream { user_id: 1, HTTPServer: 2, maxIdle2Time: 3, x: 4, _lead: 5, a__b: 6, v2_ok: 7, other_one: 8 }
+    assert sera_json.encode(sScream)? == std.json.encode(sScream)
+    assert sera_json.encode(sera_json.decode<InScream>(std.json.encode(sScream))?)? == std.json.encode(sScream)
+    let kScream: Vec<KindScream> = [.NotFound, .HTTPError { status_code: 9 }, .V2(1)]
+    assert sera_json.encode(kScream)? == std.json.encode(kScream)
+    assert sera_json.encode(sera_json.decode<Vec<KindScream>>(std.json.encode(kScream))?)? == std.json.encode(kScream)
+    let sKebab = InKebab { user_id: 1, HTTPServer: 2, maxIdle2Time: 3, x: 4, _lead: 5, a__b: 6, v2_ok: 7, other_one: 8 }
+    assert sera_json.encode(sKebab)? == std.json.encode(sKebab)
+    assert sera_json.encode(sera_json.decode<InKebab>(std.json.encode(sKebab))?)? == std.json.encode(sKebab)
+    let kKebab: Vec<KindKebab> = [.NotFound, .HTTPError { status_code: 9 }, .V2(1)]
+    assert sera_json.encode(kKebab)? == std.json.encode(kKebab)
+    assert sera_json.encode(sera_json.decode<Vec<KindKebab>>(std.json.encode(kKebab))?)? == std.json.encode(kKebab)
+    let sLower = InLower { user_id: 1, HTTPServer: 2, maxIdle2Time: 3, x: 4, _lead: 5, a__b: 6, v2_ok: 7, other_one: 8 }
+    assert sera_json.encode(sLower)? == std.json.encode(sLower)
+    assert sera_json.encode(sera_json.decode<InLower>(std.json.encode(sLower))?)? == std.json.encode(sLower)
+    let kLower: Vec<KindLower> = [.NotFound, .HTTPError { status_code: 9 }, .V2(1)]
+    assert sera_json.encode(kLower)? == std.json.encode(kLower)
+    assert sera_json.encode(sera_json.decode<Vec<KindLower>>(std.json.encode(kLower))?)? == std.json.encode(kLower)
+    let sUpper = InUpper { user_id: 1, HTTPServer: 2, maxIdle2Time: 3, x: 4, _lead: 5, a__b: 6, v2_ok: 7, other_one: 8 }
+    assert sera_json.encode(sUpper)? == std.json.encode(sUpper)
+    assert sera_json.encode(sera_json.decode<InUpper>(std.json.encode(sUpper))?)? == std.json.encode(sUpper)
+    let kUpper: Vec<KindUpper> = [.NotFound, .HTTPError { status_code: 9 }, .V2(1)]
+    assert sera_json.encode(kUpper)? == std.json.encode(kUpper)
+    assert sera_json.encode(sera_json.decode<Vec<KindUpper>>(std.json.encode(kUpper))?)? == std.json.encode(kUpper)
+}
+
+@derive(sera.Model, std.Json)
+pub struct Defaults {
+    pub name: str
+    pub tags: Vec<str> = []
+    pub ports: Vec<u16> = [80, 443]
+    pub env: Map<str, str> = Map.new()
+    pub limit: u32 = 10
+    pub at: Point2 = Point2 { x: 1, y: 2 }
+}
+@derive(sera.Model, std.Json)
+pub struct Point2 { pub x: i32, pub y: i32 }
+
+test "defaults that aren't plain literals" {
+    let d = sera_json.decode<Defaults>("{\"name\":\"n\"}")?
+    assert d.tags.len() == 0 && d.ports.len() == 2 && d.ports[1] == 443 && d.env.len() == 0 && d.limit == 10 && d.at.y == 2
+    let e = sera_toml.decode<Defaults>("name = \"n\"\nports = [1]\ntags = [\"a\"]\nat = { x = 5, y = 6 }")?
+    assert e.ports.len() == 1 && e.tags[0] == "a" && e.at.x == 5
+    assert sera_json.encode(sera_msgpack.decode<Defaults>(sera_msgpack.encode(e)?)?)? == std.json.encode(e)
+}
+
+@derive(sera.Model)
+pub struct Wrapped<T> { pub v: T, pub list: Vec<T> = [] }
+
+test "computed defaults work in generic types" {
+    let w = sera_json.decode<Wrapped<str>>("{\"v\":\"a\"}")?
+    assert w.v == "a" && w.list.len() == 0
+}
+
+@derive(sera.Model, std.Json)
+pub struct Sparse {
+    pub id: u8
+    @sera.Model(omit_empty) @std.Json(omit_empty) pub note: Option<str>
+    @sera.Model(omit_empty) @std.Json(omit_empty) pub text: str = ""
+    @sera.Model(omit_empty) @std.Json(omit_empty) pub list: Vec<u8> = []
+    @sera.Model(omit_empty, rename: "m") @std.Json(omit_empty, rename: "m") pub map: Map<str, u8>
+    @sera.Model(alias: "old") @std.Json(alias: "old") pub new: u8 = 0
+}
+
+test "omit_empty and alias match std.Json" {
+    let a = sera_json.decode<Sparse>("{\"id\":1,\"old\":7}")?
+    assert a.new == 7 && a.note is .None && a.map.len() == 0
+    assert sera_json.encode(a)? == "{\"id\":1,\"new\":7}"
+    assert sera_json.encode(a)? == std.json.encode(a)
+    let m: Map<str, u8> = Map.new()
+    m.insert("k", 1)
+    let b = Sparse { id: 1, note: .Some(""), text: "t", list: [1], map: m, new: 2 }
+    assert sera_json.encode(b)? == std.json.encode(b)
+    assert sera_json.encode(sera_cbor.decode<Sparse>(sera_cbor.encode(b))?)? == std.json.encode(b)
+    assert std.bytes.eq(sera_cbor.encode(a), b"\xa2\x62id\x01\x63new\x07")
+    let both: Option<Sparse> = try sera_json.decode<Sparse>("{\"id\":1,\"old\":7,\"new\":7}")
+    assert both is .None
+}
+
+@derive(sera.Model)
+pub struct Secretive {
+    pub user: str
+    @sera.Model(skip) pub cache: Vec<u8> = [9]
+    @sera.Model(skip) pub token: Option<str>
+    @sera.Model(skip) pub hits: u64 = 3
+}
+
+test "a skipped field is never written or read" {
+    let s = Secretive { user: "u", cache: [1], token: .Some("secret"), hits: 1 }
+    assert sera_json.encode(s)? == "{\"user\":\"u\"}"
+    let back = sera_json.decode<Secretive>("{\"user\":\"u\",\"token\":\"x\",\"cache\":[5],\"hits\":5}")?
+    assert back.token is .None && back.cache[0] == 9 && back.hits == 3
+}
+
+@derive(sera.Model, std.Json)
+@sera.Model(tag: "type", rename_all: "snake_case") @std.Json(tag: "type", rename_all: "snake_case")
+pub enum Event {
+    Ping
+    UserJoined { name: str, roles: Vec<str> }
+    Moved { to: Point2 }
+    @sera.Model(rename: "bye") @std.Json(rename: "bye") Left { reason: Option<str> }
+}
+
+priv fn event_why(text: str) -> str {
+    try { let _ = sera_json.decode<Vec<Event>>(text)?; "ok" } catch { std.json.Bad { .. } => "syntax", e => e.message() }
+}
+
+test "tagged enums match std.Json" {
+    let all: Vec<Event> = [
+        .Ping,
+        .UserJoined { name: "a", roles: ["x"] },
+        .Moved { to: Point2 { x: 1, y: 2 } },
+        .Left { reason: .None },
+    ]
+    let text = std.json.encode(all)
+    assert sera_json.encode(all)? == text
+    assert sera_json.encode(sera_json.decode<Vec<Event>>(text)?)? == text
+    assert sera_json.encode(sera_yaml.decode<Vec<Event>>(sera_yaml.encode(all)?)?)? == text
+    assert sera_json.encode(sera_msgpack.decode<Vec<Event>>(sera_msgpack.encode(all)?)?)? == text
+    // The tag can come last.
+    assert event_why("[{\"roles\":[],\"name\":\"n\",\"type\":\"user_joined\"}]") == "ok"
+    assert event_why("[{\"type\":\"ping\",\"extra\":[1,{}]},{\"type\":\"ping\"}]") == "ok"
+}
+
+@derive(sera.Model)
+@sera.Model(tag: "op")
+pub enum Expr { Num { value: i64 }, Add { of: Vec<Expr> } }
+
+test "a tagged enum can contain itself" {
+    let e: Expr = .Add { of: [.Num { value: 1 }, .Add { of: [.Num { value: 2 }] }] }
+    let text = "{\"op\":\"Add\",\"of\":[{\"op\":\"Num\",\"value\":1},{\"op\":\"Add\",\"of\":[{\"op\":\"Num\",\"value\":2}]}]}"
+    assert sera_json.encode(e)? == text
+    assert sera_json.encode(sera_json.decode<Expr>(text)?)? == text
+}
+
+test "tagged enums say what's wrong" {
+    assert event_why("[{\"type\":\"nope\"}]") == "[0].type: expected a known variant, found `nope`"
+    assert event_why("[{\"name\":\"n\"}]") == "[0]: expected a field `type`"
+    assert event_why("[{\"type\":1}]") == "[0].type: expected text, found 1"
+    assert event_why("[\"ping\"]") == "[0]: expected a map, found text"
+    assert event_why("[{\"type\":\"ping\",\"type\":\"ping\"}]") == "[0]: expected `type` only once"
+    assert event_why("[{\"type\":\"user_joined\",\"name\":2,\"roles\":[]}]") == "[0].name: expected text, found 2"
+}
+
+// `std.Uuid` belongs to Blood, so this package can't implement `sera.Model` for it.
+priv fn put_id(x: std.Uuid, mut out: sera.Tape) { out.move_text("$x") }
+priv fn take_id(mut c: sera.Cursor) -> std.Uuid from {} fails { sera.Bad } {
+    let at = c.pos()
+    let text = c.take_text()?
+    try { std.Uuid.parse(text)? } catch { _ => fail sera.Bad { at, expected: "a UUID" } }
+}
+priv fn put_hex(x: u32, mut out: sera.Tape) { out.move_text("#$x") }
+priv fn take_hex(mut c: sera.Cursor) -> u32 from {} fails { sera.Bad } {
+    let at = c.pos()
+    let text = c.take_text()?
+    if !text.starts_with("#") { fail sera.Bad { at, expected: "a number after #" } }
+    (std.num.parse_u64(text[1..]) ?? 0).to_u32()
+}
+
+@derive(sera.Model)
+pub struct Account {
+    @sera.Model(put: put_id, take: take_id) pub id: std.Uuid
+    @sera.Model(put: put_hex, take: take_hex, rename: "colour") pub color: u32 = 5
+}
+@derive(sera.Model)
+pub enum Ref { ById { @sera.Model(put: put_id, take: take_id) id: std.Uuid } }
+
+test "a field can use its own functions" {
+    let text = "{\"id\":\"67e55044-10b1-426f-9247-bb680e5fe0c8\",\"colour\":\"#12\"}"
+    let a = sera_json.decode<Account>(text)?
+    assert a.color == 12
+    assert sera_json.encode(a)? == text
+    assert sera_json.decode<Account>("{\"id\":\"67e55044-10b1-426f-9247-bb680e5fe0c8\"}")?.color == 5
+    let why = try { let _ = sera_json.decode<Account>("{\"id\":\"zz\"}")?; "ok" } catch { std.json.Bad { .. } => "syntax", e => e.message() }
+    assert why == "id: expected a UUID"
+    let missing = try { let _ = sera_json.decode<Account>("{}")?; "ok" } catch { std.json.Bad { .. } => "syntax", e => e.message() }
+    assert missing == "expected a field `id`"
+    let inside = try { let _ = sera_json.decode<Ref>("{\"ById\":{\"id\":3}}")?; "ok" } catch { std.json.Bad { .. } => "syntax", e => e.message() }
+    assert inside == "ById.id: expected text, found 3"
+}
