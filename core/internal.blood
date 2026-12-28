@@ -7,8 +7,12 @@ pub fn blob(mut out: sera.Tape, v: Vec<u8>) { out.put_bytes(v.view_of()) }
 
 pub fn enter(mut c: sera.Cursor) fails { sera.Bad } { c.enter()? }
 pub fn leave(mut c: sera.Cursor) { c.leave() }
-pub fn open_map(mut c: sera.Cursor) -> u64 fails { sera.Bad } { c.take_map()? }
-pub fn key(mut c: sera.Cursor) -> str fails { sera.Bad } { c.take_text()? }
+pub fn open_map(mut c: sera.Cursor, inside: str) -> u64 fails { sera.Bad } {
+    try { c.take_map()? } catch { e => fail e.within(inside) }
+}
+pub fn key(mut c: sera.Cursor, inside: str) -> str fails { sera.Bad } {
+    try { c.take_text()? } catch { e => fail e.within(inside) }
+}
 pub fn same(a: str, b: str) -> bool { a == b }
 pub fn skip(mut c: sera.Cursor) fails { sera.Bad } { c.skip()? }
 
@@ -96,3 +100,28 @@ pub fn no_variant(c: sera.Cursor, tag: str, key: str) -> sera.Bad {
 }
 
 pub fn find_tag(c: sera.Cursor, key: str) -> str fails { sera.Bad } { c.find_text(key)? }
+
+/// Reads a tagged variant without fields, whose map may still hold other ones.
+pub fn unit_fields(mut c: sera.Cursor, tag: str, strict: bool) fails { sera.Bad } {
+    for _ in 0..c.take_map()? {
+        let name = c.take_text()?
+        if name == tag { c.skip()? } else { c.unknown(name, strict)? }
+    }
+}
+
+pub fn unknown(mut c: sera.Cursor, name: str, strict: bool, inside: str) fails { sera.Bad } {
+    try { c.unknown(name, strict)? } catch { e => fail e.within(inside) }
+}
+
+pub fn open_growing(mut out: sera.Tape, len: u64) -> u64 { out.open_map(len) }
+pub fn merge<T: sera.Model>(mut out: sera.Tape, head: u64, name: str, v: T) { out.merge(head, name, sera.to_tape(v)) }
+pub fn no_extra() -> sera.Tape { sera.Tape.new() }
+pub fn hold(mut c: sera.Cursor, mut extra: sera.Tape, name: str) fails { sera.Bad } { c.move_field(mut extra, name)? }
+
+pub fn take_merged<T: sera.Model>(c: sera.Cursor, mut extra: sera.Tape, inside: str) -> T fails { sera.Bad } {
+    try { sera.take_merged<T>(c, mut extra)? } catch { e => fail e.within(inside) }
+}
+
+pub fn leftover(mut c: sera.Cursor, move extra: sera.Tape, strict: bool, inside: str) fails { sera.Bad } {
+    try { c.leftover(move extra, strict)? } catch { e => fail e.within(inside) }
+}

@@ -45,7 +45,7 @@ The other formats work the same way. `main` can change at any time. The latest r
 
 - **Types:** structs and enums made of integers, floats, `bool`, `str`, `Option`, `Box`, the collections below and other types that derive `sera.Model`, including types that contain themselves and generic ones such as `Page<T>`.
 - **Collections:** `Vec`, `Set`, `BTreeSet`, `Map`, `OrderedMap` and `BTreeMap`, tuples of 2 to 8 items, and arrays of 1 to 16, 20, 24 or 32 items. Map keys are text or integers. For another key type, implement `sera.Key`.
-- **Reading:** fields can come in any order, and unknown ones are skipped. A missing `Option` is `.None`, and a missing field with a default gets that default. A repeated field fails.
+- **Reading:** fields can come in any order, and unknown ones are skipped unless you use `deny_unknown_fields`. A missing `Option` is `.None`, and a missing field with a default gets that default. A repeated field fails.
 - **Enums:** a variant without fields is its name. One with fields is a one-entry map from its name. `tag` changes that.
 
 ## Options
@@ -73,9 +73,27 @@ pub enum Event {
 | `rename_all_fields: ".."` | enum | The same for the fields inside variants |
 | `tag: "type"` | enum | Puts the variant's name in a field, next to its other fields |
 | `omit_empty` | `Option`, `str`, `Vec` or `Map` field | Leaves it out when it's empty |
+| `flatten` | struct, tagged enum or `Map` field | Merges its fields into this type. A map takes every field that nothing else knows |
+| `deny_unknown_fields` | struct, enum | Fails on a field the type doesn't have, such as a typo in a config file |
 | `skip` | field | Never writes or reads it. Needs a default or an `Option` |
 | `bytes` | `Vec<u8>` field | Binary data instead of a list of numbers |
 | `put: f`, `take: g` | field | Uses your functions, for types that aren't yours |
+
+Merging and refusing go together:
+
+```blood
+@derive(sera.Model)
+pub struct Paging { pub page: u32, pub size: u32 = 20 }
+
+@derive(sera.Model)
+@sera.Model(deny_unknown_fields)
+pub struct Search {
+    pub query: str
+    @sera.Model(flatten) pub paging: Paging
+}
+```
+
+This reads `{"query":"x","page":2}`. With `"siez":50` added, it fails with ``expected a known field, found `siez` `` instead of quietly using 20.
 
 The functions for `put` and `take` look like this:
 
@@ -106,6 +124,8 @@ let order = try { sera_json.decode<Order>(text)? } catch {
 
 - `bytes` fields are lists of numbers in JSON, TOML and YAML. Only MessagePack and CBOR have a binary type here.
 - No refined types, MessagePack timestamps or CBOR tags.
+- `flatten` needs an enum to have `tag`, but the derive can't check that. Without it, reading can fail.
+- If a merged field has the same name as another one, only the first is written.
 - In an enum variant, a default has to be a plain literal.
 
 ## Format notes
@@ -123,10 +143,24 @@ Sera reads or writes a small record with six fields in about 0.1 to 0.2 microsec
 
     blood test --engine vm
 
-The tests include property tests: random values have to survive every format, and damaged input must never crash. `blood test --engine vm --fuzz 30s tests/property_tests.blood` searches for longer.
+[DESIGN.md](DESIGN.md#invariants) lists what Sera promises, such as "an integer is read exactly or refused, never wrapped". Property tests check those promises on random data. To search for longer, with the time given per test:
+
+    blood test --engine vm --fuzz 30s tests/invariant_tests.blood tests/property_tests.blood
 
 This came out of [anomalyco/blood#2881](https://github.com/anomalyco/blood/issues/2881), and the tests include its example byte for byte. Sera isn't an official Blood project.
 
 ## License
 
 [MIT](LICENSE)
+
+## Planned
+
+Nothing here has a date. Ideas and bug reports are welcome in the [issues](https://github.com/m-srk/sera/issues).
+
+- **More types:** refined types, and dates and times, including MessagePack timestamps and CBOR tags.
+- **More enum layouts:** untagged, and with the tag and the content in two separate fields.
+- **Bytes as text:** base64 or hex for `bytes` fields in JSON, TOML and YAML.
+- **Pretty JSON**, for files that people read.
+- **Faster reading and writing**, without the list of tokens in between. This waits for generic trait methods in Blood ([blood#1532](https://github.com/anomalyco/blood/issues/1532)).
+- **Arrays of any length.** This waits for const generics in Blood ([blood#234](https://github.com/anomalyco/blood/issues/234)).
+- **More formats** in their own packages, if people ask for them.

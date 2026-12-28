@@ -1,0 +1,130 @@
+/// `flatten` and `deny_unknown_fields`.
+namespace sera_tests
+
+@derive(sera.Model, std.Json)
+pub struct Paging { pub page: u32, @sera.Model(rename: "per") @std.Json(rename: "per") pub per_page: u32 = 20 }
+
+@derive(sera.Model, std.Json)
+pub struct Listing {
+    pub name: str
+    @sera.Model(flatten) @std.Json(flatten) pub paging: Paging
+    pub after: bool
+}
+
+test "a merged struct matches std.Json" {
+    let l = Listing { name: "n", paging: Paging { page: 2, per_page: 5 }, after: true }
+    let text = std.json.encode(l)
+    assert sera_json.encode(l)? == text
+    assert sera_json.encode(sera_json.decode<Listing>(text)?)? == text
+    let d = sera_json.decode<Listing>("{\"page\":1,\"x\":[{}],\"after\":false,\"name\":\"n\"}")?
+    assert d.paging.page == 1 && d.paging.per_page == 20
+}
+
+@derive(sera.Model)
+pub struct Inner { pub deep: u8, @sera.Model(flatten) pub paging: Paging }
+
+@derive(sera.Model)
+pub struct Outer {
+    pub id: u8
+    @sera.Model(flatten) pub event: Event
+    @sera.Model(flatten) pub inner: Inner
+    @sera.Model(flatten) pub rest: Map<str, str>
+}
+
+const OUTER: str = "{\"id\":1,\"type\":\"user_joined\",\"name\":\"a\",\"roles\":[\"x\"],\"deep\":3,\"page\":4,\"per\":5,\"k1\":\"v1\",\"k2\":\"v2\"}"
+
+test "structs in structs, a tagged enum and a map can all merge, in every format" {
+    let o = sera_json.decode<Outer>(OUTER)?
+    assert o.event is .UserJoined { name, .. } && name == "a"
+    assert o.inner.paging.page == 4 && o.rest.len() == 2
+    assert sera_json.encode(o)? == OUTER
+    assert sera_json.encode(sera_cbor.decode<Outer>(sera_cbor.encode(o))?)? == OUTER
+    assert sera_json.encode(sera_msgpack.decode<Outer>(sera_msgpack.encode(o)?)?)? == OUTER
+    assert sera_json.encode(sera_yaml.decode<Outer>(sera_yaml.encode(o)?)?)? == OUTER
+    // TOML can move fields around, so compare the values.
+    let t = sera_toml.decode<Outer>(sera_toml.encode(o)?)?
+    assert sera_json.encode(t)?.len() == OUTER.len() && t.rest.len() == 2 && t.inner.deep == 3
+    // A variant without fields leaves the others for the rest.
+    let p = sera_json.decode<Outer>("{\"k\":\"v\",\"type\":\"ping\",\"per\":5,\"page\":4,\"deep\":3,\"id\":1}")?
+    assert p.event is .Ping && p.rest.len() == 1 && p.inner.paging.per_page == 5
+}
+
+@derive(sera.Model)
+pub struct Reply<T> { pub ok: bool, @sera.Model(flatten) pub body: T }
+
+@derive(sera.Model)
+pub enum Shaped { Box { w: u8, @sera.Model(flatten) paging: Paging } }
+
+test "merging works with a type parameter and inside a variant" {
+    let r = sera_json.decode<Reply<Paging>>("{\"ok\":true,\"page\":1,\"per\":2}")?
+    assert r.body.per_page == 2 && sera_json.encode(r)? == "{\"ok\":true,\"page\":1,\"per\":2}"
+    let s: Shaped = .Box { w: 1, paging: Paging { page: 2, per_page: 3 } }
+    assert sera_json.encode(s)? == "{\"Box\":{\"w\":1,\"page\":2,\"per\":3}}"
+    assert sera_json.encode(sera_json.decode<Shaped>(sera_json.encode(s)?)?)? == "{\"Box\":{\"w\":1,\"page\":2,\"per\":3}}"
+}
+
+test "a name that's already there isn't written twice" {
+    let rest: Map<str, str> = Map.new()
+    rest.insert("id", "clash")
+    rest.insert("z", "kept")
+    let o = Outer { id: 1, event: .Ping, inner: Inner { deep: 1, paging: Paging { page: 1, per_page: 1 } }, rest }
+    assert sera_json.encode(o)? == "{\"id\":1,\"type\":\"ping\",\"deep\":1,\"page\":1,\"per\":1,\"z\":\"kept\"}"
+}
+
+@derive(sera.Model, std.Json)
+@sera.Model(deny_unknown_fields) @std.Json(deny_unknown_fields)
+pub struct Strict { pub port: u16, @sera.Model(alias: "h") @std.Json(alias: "h") pub host: str = "x" }
+
+@derive(sera.Model)
+@sera.Model(deny_unknown_fields)
+pub struct StrictMerged { pub a: u8, @sera.Model(flatten) pub paging: Paging, pub sub: Vec<Strict> = [] }
+
+@derive(sera.Model)
+@sera.Model(deny_unknown_fields, tag: "t")
+pub enum StrictTagged { One, Two { v: u8 } }
+
+@derive(sera.Model)
+@sera.Model(deny_unknown_fields)
+pub enum StrictPlain { Two { v: u8 } }
+
+@derive(sera.Model)
+pub struct HoldsStrict { pub own: u8, @sera.Model(flatten) pub strict: Strict }
+
+test "deny_unknown_fields says which field it doesn't know" {
+    assert why_of<Strict>("{\"port\":1,\"h\":\"a\"}") == "ok"
+    assert why_of<Strict>("{\"port\":1,\"prot\":2}") == "expected a known field, found `prot`"
+    assert why_of<Vec<Strict>>("[{\"port\":1},{\"port\":1,\"hots\":{}}]") == "[1]: expected a known field, found `hots`"
+    assert why_of<StrictPlain>("{\"Two\":{\"v\":1,\"w\":1}}") == "Two: expected a known field, found `w`"
+    assert why_of<StrictTagged>("{\"v\":1,\"t\":\"Two\"}") == "ok"
+    assert why_of<StrictTagged>("{\"t\":\"One\"}") == "ok"
+    assert why_of<StrictTagged>("{\"t\":\"One\",\"v\":1}") == "expected a known field, found `v`"
+    assert why_of<StrictTagged>("{\"v\":1,\"t\":\"Two\",\"w\":1}") == "expected a known field, found `w`"
+}
+
+test "strict and merged go together" {
+    assert why_of<StrictMerged>("{\"a\":1,\"page\":1,\"per\":2}") == "ok"
+    assert why_of<StrictMerged>("{\"a\":1,\"page\":1,\"perr\":2}") == "expected a known field, found `perr`"
+    assert why_of<StrictMerged>("{\"a\":1,\"page\":1,\"sub\":[{\"port\":1,\"x\":1}]}") == "sub[0]: expected a known field, found `x`"
+    // The outer type isn't strict, so a merged strict one doesn't refuse its neighbours.
+    assert why_of<HoldsStrict>("{\"own\":1,\"port\":1,\"other\":1}") == "ok"
+}
+
+test "errors in merged fields say where" {
+    assert why_of<Listing>("{\"name\":\"n\",\"after\":true}") == "expected a field `page`"
+    assert why_of<Listing>("{\"name\":\"n\",\"after\":true,\"page\":\"x\"}") == "page: expected an unsigned integer in range, found text"
+    assert why_of<Listing>("{\"name\":\"n\",\"after\":true,\"page\":1,\"page\":1}") == "expected `page` only once"
+    assert why_of<Vec<Outer>>("[{\"id\":1,\"type\":\"ping\",\"deep\":1,\"page\":1,\"k\":[]}]") == "[0][\"k\"]: expected text, found a sequence"
+    assert why_of<Outer>("{\"id\":1,\"type\":\"nope\"}") == "type: expected a known variant, found `nope`"
+}
+
+@derive(sera.Model)
+pub struct Paged { pub page: u32, pub size: u32 = 20 }
+
+@derive(sera.Model)
+@sera.Model(deny_unknown_fields)
+pub struct Search { pub query: str, @sera.Model(flatten) pub paging: Paged }
+
+test "the example in the README" {
+    assert sera_json.decode<Search>("{\"query\":\"x\",\"page\":2}")?.paging.size == 20
+    assert why_of<Search>("{\"query\":\"x\",\"page\":2,\"siez\":50}") == "expected a known field, found `siez`"
+}

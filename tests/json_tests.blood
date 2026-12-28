@@ -122,3 +122,9 @@ test "a hand-written type can't produce broken JSON" {
     let w: Option<str> = try sera_json.encode(Wrong {})
     assert w is .None
 }
+
+test "NaN and infinity are written as null, as std.Json does" {
+    let zero: f64 = 0.0
+    let odd: Vec<f64> = [zero / zero, 1.0 / zero]
+    assert sera_json.encode(odd)? == "[null,null]" && std.json.encode(odd) == "[null,null]"
+}

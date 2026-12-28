@@ -92,11 +92,15 @@ pub struct Cursor {
     priv loose: bool
     priv at: u64
     priv depth: u64
+    /// Reading a merged field: at this depth, unknown fields go to `rest` instead of being
+    /// skipped. 0 is off.
+    priv collect_at: u64
+    priv rest: Tape
 }
 
 pub fn Cursor.new(move tape: Tape) -> Cursor {
     let Tape { tokens, loose } = move tape
-    Cursor { tokens, loose, at: 0, depth: 0 }
+    Cursor { tokens, loose, at: 0, depth: 0, collect_at: 0, rest: Tape.new() }
 }
 /// A failure at the next token, which it describes.
 @cold
@@ -230,13 +234,15 @@ pub fn Cursor.skip(mut c: Cursor) fails { Bad } {
 /// Whether the next token is `Text`.
 pub fn Cursor.at_text(c: Cursor) -> bool { c.at < c.tokens.len() && c.tokens[c.at] is .Text(_) }
 
+priv fn Cursor.after(c: Cursor, at: u64) -> u64 { after(c.tokens, at) }
+
 /// The index after the whole value at `at`.
-priv fn Cursor.after(c: Cursor, at: u64) -> u64 {
+priv fn after(tokens: Vec<Token>, at: u64) -> u64 {
     let i = at
     let pending: u64 = 1
-    while pending > 0 && i < c.tokens.len() {
+    while pending > 0 && i < tokens.len() {
         pending -= 1
-        match c.tokens[i] {
+        match tokens[i] {
             .Seq(n) => pending += n,
             .Map(n) => pending += 2 * n,
             _ => {},
@@ -280,4 +286,104 @@ priv fn spelled(text: str) -> Option<Token> {
     if (try std.num.parse_u64(text)).ok() is .Some(v) { return .Some(.Uint(v)) }
     if (try std.num.parse_i64(text)).ok() is .Some(v) { return .Some(.Int(v)) }
     .None
+}
+
+// Merged fields (`flatten`). Public only because derived code gets here through `sera.internal`.
+
+/// Starts a map whose length can still grow. Answers where it starts.
+pub fn Tape.open_map(mut t: Tape, len: u64) -> u64 {
+    let head = t.tokens.len()
+    t.tokens.push(.Map(len))
+    head
+}
+
+priv fn Tape.grow(mut t: Tape, head: u64) {
+    let .Map(n) = t.tokens[head] else { return }
+    t.tokens[head] = .Map(n + 1)
+}
+
+/// The text keys of the map at `head`, which is the last value so far.
+priv fn Tape.keys(t: Tape, head: u64) -> Set<str> {
+    let out: Set<str> = Set.new()
+    let i = head + 1
+    while i < t.tokens.len() {
+        if t.tokens[i] is .Text(k) { out.insert(k.clone()) }
+        i = after(t.tokens, i + 1)
+    }
+    out
+}
+
+/// Moves the fields of the map in `from` into the open map at `head`. A name that's already there
+/// stays as it is. Something that isn't a map goes in under `name`.
+pub fn Tape.merge(mut t: Tape, head: u64, name: str, move from: Tape) {
+    let tokens = from.tokens
+    if tokens.len() == 0 { return }
+    let .Map(n) = tokens[0] else {
+        t.put_text(name)
+        for token in move tokens { t.tokens.push(token) }
+        t.grow(head)
+        return
+    }
+    let names = t.keys(head)
+    let i: u64 = 1
+    for _ in 0..n {
+        let end = after(tokens, i + 1)
+        let taken = if tokens[i] is .Text(k) { names.contains(k) } else { false }
+        if !taken {
+            for j in i..end { t.tokens.push(std.mem.replace(mut tokens[j], .Nil)) }
+            t.grow(head)
+        }
+        i = end
+    }
+}
+
+/// Moves the value that comes next into the open map at the start of `to`, under `key`.
+pub fn Cursor.move_field(mut c: Cursor, mut to: Tape, key: str) fails { Bad } {
+    if c.at >= c.tokens.len() { fail c.bad("a value") }
+    if to.tokens.len() == 0 { let _ = to.open_map(0) }
+    to.put_text(key)
+    let end = c.after(c.at)
+    while c.at < end {
+        to.tokens.push(std.mem.replace(mut c.tokens[c.at], .Nil))
+        c.at += 1
+    }
+    to.grow(0)
+}
+
+priv fn Cursor.is_collecting(c: Cursor) -> bool { c.collect_at != 0 && c.collect_at == c.depth }
+
+/// Reads a merged field from the fields in `extra`, and leaves the ones it doesn't know there.
+pub fn take_merged<T: Model>(c: Cursor, mut extra: Tape) -> T fails { Bad } {
+    let mine = std.mem.replace(mut extra, Tape.new())
+    if mine.tokens.len() == 0 { let _ = mine.open_map(0) }
+    let sub = Cursor { tokens: mine.tokens, loose: c.loose, at: 0, depth: c.depth, collect_at: c.depth + 1, rest: Tape.new() }
+    let value: T = try { Model.take<T>(mut sub)? } catch {
+        Bad { path, expected, found, .. } => fail Bad { at: c.at, path: path.clone(), expected: expected.clone(), found: found.clone() },
+    }
+    extra = std.mem.replace(mut sub.rest, Tape.new())
+    value
+}
+
+/// A field that nothing knows: kept for whoever is reading this as a merged field, refused, or
+/// skipped.
+pub fn Cursor.unknown(mut c: Cursor, key: str, strict: bool) fails { Bad } {
+    if c.is_collecting() {
+        let rest = std.mem.replace(mut c.rest, Tape.new())
+        c.move_field(mut rest, key)?
+        c.rest = rest
+        return
+    }
+    if strict { fail Bad { at: c.at, expected: "a known field", found: "`$key`" } }
+    c.skip()?
+}
+
+/// What's left after the merged fields were read.
+pub fn Cursor.leftover(mut c: Cursor, move extra: Tape, strict: bool) fails { Bad } {
+    if extra.tokens.len() < 2 { return }
+    if c.is_collecting() {
+        if c.rest.tokens.len() == 0 { let _ = c.rest.open_map(0) }
+        c.rest.merge(0, "", move extra)
+        return
+    }
+    if strict && extra.tokens[1] is .Text(key) { fail Bad { at: c.at, expected: "a known field", found: "`$key`" } }
 }

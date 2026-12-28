@@ -35,3 +35,7 @@ test "binary data and lists of lists say where too" {
     let grid = try { let _ = sera_json.decode<Vec<Vec<bool>>>("[[true],[false,1]]")?; "ok" } catch { std.json.Bad { .. } => "syntax", e => e.message() }
     assert grid == "[1][1]: expected a bool, found 1"
 }
+
+test "the wrong thing in place of a variant's fields names the variant" {
+    assert why_of<Vec<StrictPlain>>("[{\"Two\":5}]") == "[0].Two: expected a map, found 5"
+}

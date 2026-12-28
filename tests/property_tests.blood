@@ -32,6 +32,16 @@ pub struct Anything {
     @sera.Model(bytes) pub raw: Vec<u8>
 }
 
+@derive(sera.Model, std.Draw)
+pub struct Merged {
+    pub id: u8
+    @sera.Model(flatten) pub paging: Paging2
+    @sera.Model(flatten) pub kind: AnyTagged
+    @sera.Model(flatten) pub rest: Map<str, bool>
+}
+@derive(sera.Model, std.Draw)
+pub struct Paging2 { pub page: u32, pub note: Option<str> }
+
 /// Types that `std.Json` doesn't have.
 @derive(sera.Model, std.Draw)
 pub struct Collections {
@@ -93,6 +103,16 @@ test "property: collections survive every format" (_seed: u64, mut t: std.Tape) 
     if x.triple.1.is_some() {
         assert std.bytes.eq(c, sera_cbor.encode(sera_toml.decode<Collections>(sera_toml.encode(x)?)?))
     }
+}
+
+test "property: merged fields survive" (_seed: u64, mut t: std.Tape) {
+    let x: Merged = t.draw()
+    for name in ["id", "page", "note", "kind", "text", "list"] { t.assume(!x.rest.contains(name)) }
+    let c = sera_cbor.encode(x)
+    assert std.bytes.eq(c, sera_cbor.encode(sera_cbor.decode<Merged>(c)?))
+    assert std.bytes.eq(c, sera_cbor.encode(sera_yaml.decode<Merged>(sera_yaml.encode(x)?)?))
+    let damaged = damage(mut t, c)
+    let _: Option<Merged> = try sera_cbor.decode<Merged>(damaged)
 }
 
 /// Changes, drops or repeats a few bytes.

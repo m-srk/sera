@@ -1,0 +1,455 @@
+/// One property test for each invariant in DESIGN.md that `property_tests.blood` doesn't cover.
+/// Most of them change the tokens of a random value and check what reading does with the result.
+namespace sera_tests
+
+@derive(sera.Model, std.Draw)
+pub enum Choice { Nothing, Held { by: str, of: Vec<Part> } }
+
+@derive(sera.Model, std.Draw)
+@sera.Model(tag: "is")
+pub enum Marked { Plain, Rich { level: i16, part: Part } }
+
+@derive(sera.Model, std.Draw)
+pub struct Part { pub size: u32, pub label: Option<str>, pub on: bool }
+
+@derive(sera.Model, std.Draw)
+pub struct Whole {
+    pub name: str
+    pub parts: Vec<Part>
+    pub choice: Choice
+    pub marked: Marked
+    pub score: f64
+    pub pair: (i8, Part)
+    @sera.Model(bytes) pub raw: Vec<u8>
+}
+
+/// The same shape as `Part` and `Whole`, but strict.
+@derive(sera.Model)
+@sera.Model(deny_unknown_fields)
+pub struct StrictPart { pub size: u32, pub label: Option<str>, pub on: bool }
+
+@derive(sera.Model)
+@sera.Model(deny_unknown_fields)
+pub enum StrictChoice { Nothing, Held { by: str, of: Vec<StrictPart> } }
+
+@derive(sera.Model)
+@sera.Model(deny_unknown_fields, tag: "is")
+pub enum StrictMarked { Plain, Rich { level: i16, part: StrictPart } }
+
+@derive(sera.Model)
+@sera.Model(deny_unknown_fields)
+pub struct StrictWhole {
+    pub name: str
+    pub parts: Vec<StrictPart>
+    pub choice: StrictChoice
+    pub marked: StrictMarked
+    pub score: f64
+    pub pair: (i8, StrictPart)
+    @sera.Model(bytes) pub raw: Vec<u8>
+}
+
+priv fn put_token(mut out: sera.Tape, token: sera.Token) {
+    match token {
+        .Nil => out.put_nil(),
+        .Bool(v) => out.put_bool(v),
+        .Uint(v) => out.put_u64(v),
+        .Int(v) => out.put_i64(v),
+        .F32(v) => out.put_f32(v),
+        .F64(v) => out.put_f64(v),
+        .Text(v) => out.put_text(v),
+        .Bytes(v) => out.put_bytes(v.view_of()),
+        .Seq(n) => out.put_seq(n),
+        .Map(n) => out.put_map(n),
+    }
+}
+
+/// The index after the whole value at `at`, or nothing if the tokens end first.
+priv fn end_of(tokens: [sera.Token], at: u64) -> Option<u64> {
+    let i = at
+    let pending: u64 = 1
+    while pending > 0 {
+        if i >= tokens.len() { return .None }
+        pending -= 1
+        match tokens[i] {
+            .Seq(n) => pending += n,
+            .Map(n) => pending += 2 * n,
+            _ => {},
+        }
+        i += 1
+    }
+    .Some(i)
+}
+
+/// What to do to one place in a value. Places are numbered in the order they come up.
+priv enum Change {
+    /// Puts the fields of every struct in a random order.
+    Shuffle
+    /// Adds the field `zzz` to struct number `at`.
+    Add { at: u64 }
+    /// Gives a random field of struct number `at` twice.
+    Repeat { at: u64 }
+    /// Swaps value number `at` for binary data, which no field but `raw` takes.
+    Spoil { at: u64 }
+}
+
+priv struct Edit {
+    change: Change
+    out: sera.Tape
+    structs: u64
+    values: u64
+    /// The path of the place that was changed.
+    path: str
+    /// The path of the struct that was changed, or the name that was repeated.
+    name: str
+}
+
+priv fn new_edit(change: Change) -> Edit {
+    Edit { change: change.clone(), out: sera.Tape.new(), structs: 0, values: 0, path: "", name: "" }
+}
+
+priv fn any_value(mut t: std.Tape, mut out: sera.Tape, depth: u64) {
+    match t.pick(if depth == 0 { 6 } else { 8 }) {
+        0 => out.put_nil(),
+        1 => out.put_bool(t.draw<bool>()),
+        2 => out.put_i64(t.draw<i64>()),
+        3 => out.put_f64(t.draw<f64>()),
+        4 => out.put_text(t.draw<str>()),
+        5 => out.move_bytes(t.draw<Vec<u8>>()),
+        6 => {
+            let n = t.uint_span(0, 3)
+            out.put_seq(n)
+            for _ in 0..n { any_value(mut t, mut out, depth - 1) }
+        },
+        _ => {
+            let n = t.uint_span(0, 3)
+            out.put_map(n)
+            for i in 0..n { out.put_text("k$i"); any_value(mut t, mut out, depth - 1) }
+        },
+    }
+}
+
+priv fn join(path: str, step: str) -> str {
+    if path == "" || step.starts_with("[") { "$path$step" } else { "$path.$step" }
+}
+
+/// Copies the value at `at`, with the change. `.Held` is the only variant that sits in a map of
+/// its own, and that map isn't a struct.
+priv fn edit(mut e: Edit, mut t: std.Tape, tokens: [sera.Token], at: u64, path: str) {
+    let value = e.values
+    e.values += 1
+    if e.change is .Spoil { at: n } && n == value {
+        e.path = path.clone()
+        e.out.put_bytes(b"!")
+        return
+    }
+    match tokens[at] {
+        .Seq(n) => {
+            e.out.put_seq(n)
+            let i = at + 1
+            for k in 0..n {
+                edit(mut e, mut t, tokens, i, join(path, "[$k]"))
+                i = end_of(tokens, i) ?? tokens.len()
+            }
+        },
+        .Map(n) => {
+            let starts: Vec<u64> = []
+            let i = at + 1
+            for _ in 0..n { starts.push(i); i = end_of(tokens, i + 1) ?? tokens.len() }
+            let wraps = n == 1 && tokens[at + 1] is .Text(k) && k == "Held"
+            let again: Option<u64> = .None
+            let add = false
+            if !wraps {
+                let me = e.structs
+                e.structs += 1
+                match e.change {
+                    .Shuffle => {
+                        for k in 1..n {
+                            let other = t.pick(k + 1)
+                            let x = starts[k]
+                            starts[k] = starts[other]
+                            starts[other] = x
+                        }
+                    },
+                    .Add { at: s } => if s == me { add = true },
+                    .Repeat { at: s } => if s == me { again = .Some(starts[t.pick(n)]) },
+                    .Spoil { .. } => {},
+                }
+            }
+            e.out.put_map(n + if add || again.is_some() { 1 } else { 0 })
+            let extra_at = if add { t.pick(n + 1) } else { n }
+            for k in 0..n {
+                if add && k == extra_at { add_extra(mut e, mut t, path) }
+                let .Text(key) = tokens[starts[k]] else { continue }
+                e.out.put_text(key)
+                edit(mut e, mut t, tokens, starts[k] + 1, join(path, key))
+            }
+            if add && extra_at == n { add_extra(mut e, mut t, path) }
+            if again is .Some(s) {
+                e.path = path.clone()
+                if tokens[s] is .Text(key) { e.name = key.clone() }
+                let end = end_of(tokens, s + 1) ?? tokens.len()
+                for j in s..end { put_token(mut e.out, tokens[j]) }
+            }
+        },
+        token => put_token(mut e.out, token),
+    }
+}
+
+priv fn add_extra(mut e: Edit, mut t: std.Tape, path: str) {
+    e.path = path.clone()
+    e.out.put_text("zzz")
+    any_value(mut t, mut e.out, 2)
+}
+
+/// How many structs and values there are in `tape`.
+priv fn count(mut t: std.Tape, tape: sera.Tape) -> (u64, u64) {
+    let e = new_edit(.Add { at: std.u64.MAX })
+    edit(mut e, mut t, tape.view_of(), 0, "")
+    (e.structs, e.values)
+}
+
+priv fn bytes_of<T: sera.Model>(x: T) -> Vec<u8> { sera_cbor.encode(x) }
+
+priv fn located(path: str, why: str) -> str { if path == "" { why.clone() } else { "$path: $why" } }
+
+priv fn why_tape<T: sera.Model>(move tape: sera.Tape) -> str {
+    try { let _ = sera.from_tape<T>(move tape)?; "ok" } catch { e => e.message() }
+}
+
+test "invariant 3: a value is one whole value, and each number has one form" (_seed: u64, mut t: std.Tape) {
+    let x: Anything = t.draw()
+    let tape = sera.to_tape(x)
+    let tokens = tape.view_of()
+    assert end_of(tokens, 0) == .Some(tokens.len())
+    for i in 0..tokens.len() { if tokens[i] is .Int(v) { assert v < 0 } }
+}
+
+test "invariant 4: writing again gives the same bytes" (_seed: u64, mut t: std.Tape) {
+    let x: Whole = t.draw()
+    let c = sera_cbor.encode(x)
+    assert std.bytes.eq(c, sera_cbor.encode(sera_cbor.decode<Whole>(c)?))
+    let m = sera_msgpack.encode(x)?
+    assert std.bytes.eq(m, sera_msgpack.encode(sera_msgpack.decode<Whole>(m)?)?)
+    let o = sera_toml.encode(x)?
+    assert sera_toml.encode(sera_toml.decode<Whole>(o)?)? == o
+    let y = sera_yaml.encode(x)?
+    assert sera_yaml.encode(sera_yaml.decode<Whole>(y)?)? == y
+    t.assume(x.score.is_finite())
+    let j = sera_json.encode(x)?
+    assert sera_json.encode(sera_json.decode<Whole>(j)?)? == j
+}
+
+test "invariant 5: fields can come in any order" (_seed: u64, mut t: std.Tape) {
+    let x: Whole = t.draw()
+    let tape = sera.to_tape(x)
+    let e = new_edit(.Shuffle)
+    edit(mut e, mut t, tape.view_of(), 0, "")
+    let Edit { out, .. } = move e
+    assert std.bytes.eq(bytes_of(x), bytes_of(sera.from_tape<Whole>(move out)?))
+}
+
+test "invariants 6 and 7: an unknown field is skipped, or refused where it is" (_seed: u64, mut t: std.Tape) {
+    let x: Whole = t.draw()
+    let tape = sera.to_tape(x)
+    // Strict types still take everything that they write.
+    assert std.bytes.eq(bytes_of(x), bytes_of(sera.from_tape<StrictWhole>(sera.to_tape(x))?))
+    let (structs, _) = count(mut t, tape)
+    let e = new_edit(.Add { at: t.pick(structs) })
+    edit(mut e, mut t, tape.view_of(), 0, "")
+    let copy = sera.Tape.new()
+    let changed = e.out.view_of()
+    for i in 0..changed.len() { put_token(mut copy, changed[i]) }
+    let Edit { out, path, .. } = move e
+    assert std.bytes.eq(bytes_of(x), bytes_of(sera.from_tape<Whole>(move out)?))
+    assert why_tape<StrictWhole>(move copy) == located(path, "expected a known field, found `zzz`")
+}
+
+test "invariant 8: a repeated field fails where it is" (_seed: u64, mut t: std.Tape) {
+    let x: Whole = t.draw()
+    let tape = sera.to_tape(x)
+    let (structs, _) = count(mut t, tape)
+    let e = new_edit(.Repeat { at: t.pick(structs) })
+    edit(mut e, mut t, tape.view_of(), 0, "")
+    let Edit { out, path, name, .. } = move e
+    assert why_tape<Whole>(move out) == located(path, "expected `$name` only once")
+}
+
+@derive(sera.Model, std.Draw)
+pub struct Gaps { pub must: u8, pub text: str, pub maybe: Option<bool>, pub usual: u16 = 7, pub list: Vec<i8> }
+
+test "invariant 9: a missing field is empty, its default or a failure" (_seed: u64, mut t: std.Tape) {
+    let x: Gaps = t.draw()
+    let tape = sera.to_tape(x)
+    let tokens = tape.view_of()
+    let keep: Vec<bool> = []
+    let kept: u64 = 0
+    for _ in 0..5 { let k = t.draw<bool>(); keep.push(k); if k { kept += 1 } }
+    let out = sera.Tape.new()
+    out.put_map(kept)
+    let i: u64 = 1
+    for k in 0..5 {
+        let end = end_of(tokens, i + 1) ?? tokens.len()
+        if keep[k] { for j in i..end { put_token(mut out, tokens[j]) } }
+        i = end
+    }
+    let result: Option<Gaps> = try { .Some(sera.from_tape<Gaps>(move out)?) } catch {
+        e => { assert e.message().starts_with("expected a field `"); .None },
+    }
+    assert result.is_some() == (keep[0] && keep[1] && keep[4])
+    if result is .Some(y) {
+        assert y.maybe == if keep[2] { x.maybe } else { .None }
+        assert y.usual == if keep[3] { x.usual } else { 7 }
+    }
+}
+
+/// Whether the integer was read as itself, or refused because it's out of range.
+priv fn fits<T: sera.Model>(text: str, m: [u8], c: [u8], inside: bool) -> bool {
+    let j = (try { sera_json.encode(sera_json.decode<T>(text)?)? }).ok()
+    let k = (try { sera_json.encode(sera_msgpack.decode<T>(m)?)? }).ok()
+    let l = (try { sera_json.encode(sera_cbor.decode<T>(c)?)? }).ok()
+    let want: Option<str> = if inside { .Some(text.clone()) } else { .None }
+    j == want && k == want && l == want
+}
+
+test "invariant 10: an integer is read exactly or refused, never wrapped" (_seed: u64, mut t: std.Tape) {
+    // Close to the edge of some type, or anywhere.
+    let edges: Vec<i64> = [0, 127, 128, 255, 256, 32767, 65535, 2147483647, 4294967295]
+    let n: i64 = if t.draw<bool>() {
+        let near = edges[t.pick(edges.len())] + t.uint_span(0, 4).to_i64() - 2
+        if t.draw<bool>() { -near } else { near }
+    } else { t.draw<i64>() }
+    let text = "$n"
+    let m = sera_msgpack.encode(n)?
+    let c = sera_cbor.encode(n)
+    assert fits<u8>(text, m, c, n >= 0 && n <= 255)
+    assert fits<u16>(text, m, c, n >= 0 && n <= 65535)
+    assert fits<u32>(text, m, c, n >= 0 && n <= 4294967295)
+    assert fits<u64>(text, m, c, n >= 0)
+    assert fits<i8>(text, m, c, n >= -128 && n <= 127)
+    assert fits<i16>(text, m, c, n >= -32768 && n <= 32767)
+    assert fits<i32>(text, m, c, n >= -2147483648 && n <= 2147483647)
+    assert fits<i64>(text, m, c, true)
+    // Above the largest i64.
+    let big = t.draw<u64>()
+    assert fits<i64>("$big", sera_msgpack.encode(big)?, sera_cbor.encode(big), big <= 9223372036854775807)
+}
+
+test "invariant 11: an error says exactly where it is" (_seed: u64, mut t: std.Tape) {
+    let x: Whole = t.draw()
+    let tape = sera.to_tape(x)
+    let (_, values) = count(mut t, tape)
+    let e = new_edit(.Spoil { at: t.pick(values) })
+    edit(mut e, mut t, tape.view_of(), 0, "")
+    let Edit { out, path, .. } = move e
+    // `raw` is the one field that takes binary data.
+    t.assume(path != "raw")
+    let why = why_tape<Whole>(move out)
+    let where = if path == "" { "" } else { "$path: " }
+    assert why.starts_with("${where}expected ") && why.ends_with(", found binary data")
+}
+
+priv fn reads_cbor(data: [u8]) -> bool { let x: Option<Whole> = try sera_cbor.decode<Whole>(data); x.is_some() }
+priv fn reads_msgpack(data: [u8]) -> bool { let x: Option<Whole> = try sera_msgpack.decode<Whole>(data); x.is_some() }
+priv fn reads_json(text: str) -> bool { let x: Option<Whole> = try sera_json.decode<Whole>(text); x.is_some() }
+
+test "invariant 12: input that's cut short or goes on too long fails" (_seed: u64, mut t: std.Tape) {
+    let x: Whole = t.draw()
+    let c = sera_cbor.encode(x)
+    let m = sera_msgpack.encode(x)?
+    // The tokens themselves, too: one more value, or one fewer token.
+    let more_tokens = sera.to_tape(x)
+    any_value(mut t, mut more_tokens, 1)
+    assert why_tape<Whole>(move more_tokens).starts_with("expected the end, found ")
+    let fewer = sera.Tape.new()
+    let whole = sera.to_tape(x)
+    let tokens = whole.view_of()
+    for i in 0..t.pick(tokens.len()) { put_token(mut fewer, tokens[i]) }
+    assert why_tape<Whole>(move fewer) != "ok"
+    assert !reads_cbor(c.slice(0, t.pick(c.len())))
+    assert !reads_msgpack(m.slice(0, t.pick(m.len())))
+    let more = t.draw<u8>()
+    c.push(more)
+    m.push(more)
+    assert !reads_cbor(c)
+    assert !reads_msgpack(m)
+    t.assume(x.score.is_finite())
+    let j = sera_json.encode(x)?
+    let cut = std.text.from_utf8_lossy(std.bytes.of_str(j).slice(0, t.pick(j.len())))
+    assert !reads_json(cut)
+    assert !reads_json("$j,")
+}
+
+test "invariant 14: nesting works up to the limit and fails past it" (_seed: u64, mut t: std.Tape) {
+    // Each level of `Tree` is a struct and a list.
+    let levels = if t.draw<bool>() { t.uint_span(60, 68) } else { t.uint_span(1, 400) }
+    let tape = sera.Tape.new()
+    for i in 0..levels {
+        tape.put_map(2)
+        tape.put_text("value")
+        tape.put_i64(1)
+        tape.put_text("children")
+        tape.put_seq(if i + 1 < levels { 1 } else { 0 })
+    }
+    let read = (try sera.from_tape<Tree>(move tape)).ok().is_some()
+    assert read == (levels * 2 <= sera.MAX_DEPTH)
+}
+
+@derive(sera.Model, std.Draw)
+pub struct Split { pub a: u8, @sera.Model(flatten) pub part: Part, @sera.Model(flatten) pub mark: Marked2, pub z: str }
+@derive(sera.Model, std.Draw)
+pub struct Marked2 { pub level: i16, pub tags: Vec<str> }
+@derive(sera.Model)
+pub struct Joined { pub a: u8, pub size: u32, pub label: Option<str>, pub on: bool, pub level: i16, pub tags: Vec<str>, pub z: str }
+
+test "invariant 15: merged fields are the same as fields written in place" (_seed: u64, mut t: std.Tape) {
+    let x: Split = t.draw()
+    let c = sera_cbor.encode(x)
+    let j: Joined = sera_cbor.decode<Joined>(c)?
+    assert std.bytes.eq(c, sera_cbor.encode(j))
+    assert std.bytes.eq(c, sera_cbor.encode(sera_cbor.decode<Split>(sera_cbor.encode(j))?))
+}
+
+test "invariant 16: a merged map never repeats a name, and the type's own field wins" (_seed: u64, mut t: std.Tape) {
+    let x: Merged = t.draw()
+    for name in ["id", "page", "note", "kind", "text", "list"] {
+        if t.draw<bool>() { x.rest.insert(name.clone(), t.draw<bool>()) }
+    }
+    let tape = sera.to_tape(x)
+    let tokens = tape.view_of()
+    let names: Set<str> = Set.new()
+    let i: u64 = 1
+    while i < tokens.len() {
+        assert tokens[i] is .Text(k) && names.insert(k.clone())
+        i = end_of(tokens, i + 1) ?? tokens.len()
+    }
+    assert tokens[0] is .Map(n) && n == names.len()
+    assert tokens[2] is .Uint(v) && v == x.id.to_u64()
+}
+
+test "invariant 17: every format gives the same value" (_seed: u64, mut t: std.Tape) {
+    let x: Whole = t.draw()
+    t.assume(x.score.is_finite())
+    let a = sera_msgpack.decode<Whole>(sera_msgpack.encode(x)?)?
+    let b = sera_toml.decode<Whole>(sera_toml.encode(a)?)?
+    let c = sera_yaml.decode<Whole>(sera_yaml.encode(b)?)?
+    let d = sera_json.decode<Whole>(sera_json.encode(c)?)?
+    assert std.bytes.eq(bytes_of(x), bytes_of(d))
+}
+
+test "invariant 18: TOML refuses what it can't hold" (_seed: u64, mut t: std.Tape) {
+    let list: Map<str, Vec<Option<u64>>> = Map.new()
+    let items: Vec<Option<u64>> = []
+    let holds = true
+    for _ in 0..t.uint_span(0, 4) {
+        match t.pick(6) {
+            0 => { items.push(.None); holds = false },
+            1 => { items.push(.Some(9223372036854775808 + t.draw<u32>().to_u64())); holds = false },
+            2 => items.push(.Some(9223372036854775807 - t.draw<u32>().to_u64())),
+            _ => items.push(.Some(t.draw<u32>().to_u64())),
+        }
+    }
+    list.insert("k", items)
+    let text = (try sera_toml.encode(list)).ok()
+    assert text.is_some() == holds
+    if text is .Some(s) { assert std.bytes.eq(bytes_of(list), bytes_of(sera_toml.decode<Map<str, Vec<Option<u64>>>>(s)?)) }
+}
