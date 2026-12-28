@@ -16,7 +16,7 @@ let cbor = sera_cbor.encode(block)
 let json = sera_json.encode(block)?
 ```
 
-**Status:** 0.1, for Blood 0.0.25. Early, like Blood itself. Expect breaking changes.
+**Status:** 0.2, for Blood 0.0.25. Early, like Blood itself. Expect breaking changes.
 
 ## Packages
 
@@ -25,18 +25,19 @@ let json = sera_json.encode(block)?
 | `core` | `sera` | The `sera.Model` trait and its derive |
 | `msgpack` | `sera_msgpack` | MessagePack, on Blood's own `msgpack` |
 | `cbor` | `sera_cbor` | CBOR, on Blood's own `cbor` |
-| `json` | `sera_json` | JSON, on Blood's own parser. Not in v0.1.0 |
+| `json` | `sera_json` | JSON, on Blood's own parser. |
 
 Add the ones you need to `deps` in your `package.blood`:
 
 ```blood
-Dep { name: "sera", source: .Git { url: "https://github.com/m-srk/sera", tag: "v0.1.0", path: "core" } }
-Dep { name: "sera_msgpack", source: .Git { url: "https://github.com/m-srk/sera", tag: "v0.1.0", path: "msgpack" } }
+Dep { name: "sera", source: .Git { url: "https://github.com/m-srk/sera", tag: "v0.2.0", path: "core" } }
+Dep { name: "sera_msgpack", source: .Git { url: "https://github.com/m-srk/sera", tag: "v0.2.0", path: "msgpack" } }
+Dep { name: "sera_json", source: .Git { url: "https://github.com/m-srk/sera", tag: "v0.2.0", path: "json" } }
 ```
 
 ## What the derive covers
 
-- **Types:** structs and enums made of integers, floats, `bool`, `str`, `Vec`, `Option`, `Box`, `Map<str, T>` and other types that derive `sera.Model`, including types that contain themselves and, after v0.1.0, generic ones such as `Page<T>`.
+- **Types:** structs and enums made of integers, floats, `bool`, `str`, `Vec`, `Option`, `Box`, `Map<str, T>` and other types that derive `sera.Model`, including types that contain themselves and generic ones such as `Page<T>`.
 - **Options:** `rename` on fields and variants. `bytes` on a `Vec<u8>` field makes it binary data instead of a list of numbers.
 - **Reading:** fields can come in any order, and unknown ones are skipped. A missing `Option` is `.None`, and a missing field with a literal default gets that default. A repeated field fails.
 - **Enums:** a variant without fields is its name. One with fields is a one-entry map from its name.
