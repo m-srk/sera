@@ -1,45 +1,114 @@
+<div align="center">
+
 # Sera
 
-Describe a Blood type once, then read and write it in any format.
+**Describe a Blood type once. Read and write it as JSON, TOML, YAML, MessagePack or CBOR.**
+
+[![CI](https://github.com/m-srk/sera/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/m-srk/sera/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/m-srk/sera?color=b3261e)](https://github.com/m-srk/sera/releases/latest)
+[![Blood 0.0.25](https://img.shields.io/badge/Blood-0.0.25-b3261e)](https://github.com/anomalyco/blood)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+
+[Quick start](#quick-start) · [Options](#options) · [Errors](#errors) · [Limits](#limits) · [Design](DESIGN.md) · [Planned](#planned)
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/sera-dark.svg">
+  <img src="assets/sera-light.svg" width="760" alt="One Blood struct on the left goes through Sera and comes out as JSON, TOML, YAML, MessagePack and CBOR on the right">
+</picture>
+
+</div>
+
+## Why Sera
+
+- **One description.** Field names, defaults and rules live on the type, and every format follows them.
+- **Errors that say where.** `shapes[1].Circle.center.y: expected a signed integer in range, found null`
+- **The options you'd expect from Serde.** Rename, alias, default, skip, flatten, tagged enums and strict mode.
+- **Real binary data.** A `bytes` field is binary in MessagePack and CBOR, not a list of numbers.
+- **Tested on its promises.** [20 invariants](DESIGN.md#invariants), 18 of them checked on random data.
+- **Open to new formats.** A format is a separate package that never needs to know your types.
+
+> [!WARNING]
+> Sera and Blood are both early. Expect breaking changes between versions.
+
+## Quick start
+
+You need [Blood](https://github.com/anomalyco/blood) 0.0.25. In a new folder, save this as `package.blood`, with only the formats you want:
 
 ```blood
-@derive(sera.Model)
-pub struct Block {
-    pub id: u64
-    @sera.Model(rename: "data", bytes) pub bytes: Vec<u8>
-    pub note: Option<str>
+Package {
+    name: "app"
+    version: "0.1.0"
+    caps: []
+    deps: [
+        Dep { name: "sera", source: .Git { url: "https://github.com/m-srk/sera", tag: "v0.3.0", path: "core" } }
+        Dep { name: "sera_json", source: .Git { url: "https://github.com/m-srk/sera", tag: "v0.3.0", path: "json" } }
+        Dep { name: "sera_toml", source: .Git { url: "https://github.com/m-srk/sera", tag: "v0.3.0", path: "toml" } }
+        Dep { name: "sera_yaml", source: .Git { url: "https://github.com/m-srk/sera", tag: "v0.3.0", path: "yaml" } }
+        Dep { name: "sera_msgpack", source: .Git { url: "https://github.com/m-srk/sera", tag: "v0.3.0", path: "msgpack" } }
+        Dep { name: "sera_cbor", source: .Git { url: "https://github.com/m-srk/sera", tag: "v0.3.0", path: "cbor" } }
+    ]
 }
-
-let packed = sera_msgpack.encode(block)?
-let same = sera_msgpack.decode<Block>(packed)?
-let cbor = sera_cbor.encode(block)
-let json = sera_json.encode(block)?
-let toml = sera_toml.encode(block)?
-let yaml = sera_yaml.encode(block)?
 ```
 
-**Status:** 0.3, for Blood 0.0.25. Early, like Blood itself. Expect breaking changes. [DESIGN.md](DESIGN.md) explains how it works.
+And this as `server_tests.blood`:
+
+```blood
+namespace app
+
+@derive(sera.Model)
+pub struct Server {
+    pub host: str
+    pub port: u16 = 8080
+    pub tags: Vec<str> = []
+}
+
+test "one type, every format" {
+    let server = sera_toml.decode<Server>("host = \"example.com\"\ntags = [\"eu\"]")?
+    assert server.port == 8080
+    assert sera_json.encode(server)? == "{\"host\":\"example.com\",\"port\":8080,\"tags\":[\"eu\"]}"
+
+    let yaml = sera_yaml.encode(server)?
+    let packed = sera_msgpack.encode(server)?
+    let cbor = sera_cbor.encode(server)
+    assert sera_yaml.decode<Server>(yaml)?.host == "example.com"
+    assert sera_msgpack.decode<Server>(packed)?.host == "example.com"
+    assert sera_cbor.decode<Server>(cbor)?.host == "example.com"
+}
+```
+
+Then fetch the packages and run it:
+
+```sh
+blood pkg lock
+blood test
+```
+
+CI follows these steps on Linux and macOS, so they should work for you too. If they don't, please [open an issue](https://github.com/m-srk/sera/issues).
+
+### With a coding agent
+
+[A skill](skills/sera/SKILL.md) teaches Claude Code, Codex and other agents to install and use Sera:
+
+```sh
+npx skills add m-srk/sera
+```
+
+Without Node.js, paste this to your agent:
+
+```text
+Read https://raw.githubusercontent.com/m-srk/sera/main/skills/sera/SKILL.md and use it to add Sera to this project.
+```
 
 ## Packages
 
-| Folder | Package | What it does |
+| Package | Folder | What it does |
 |---|---|---|
-| `core` | `sera` | The `sera.Model` trait and its derive |
-| `msgpack` | `sera_msgpack` | MessagePack, on Blood's own `msgpack` |
-| `cbor` | `sera_cbor` | CBOR, on Blood's own `cbor` |
-| `json` | `sera_json` | JSON, on Blood's own parser |
-| `toml` | `sera_toml` | TOML, on Blood's own `toml` |
-| `yaml` | `sera_yaml` | YAML, on Blood's own `yaml` |
-
-Add the ones you need to `deps` in your `package.blood`:
-
-```blood
-Dep { name: "sera", source: .Git { url: "https://github.com/m-srk/sera", tag: "v0.3.0", path: "core" } }
-Dep { name: "sera_msgpack", source: .Git { url: "https://github.com/m-srk/sera", tag: "v0.3.0", path: "msgpack" } }
-Dep { name: "sera_json", source: .Git { url: "https://github.com/m-srk/sera", tag: "v0.3.0", path: "json" } }
-```
-
-The other formats work the same way.
+| `sera` | `core` | The `sera.Model` trait and its derive |
+| `sera_json` | `json` | JSON, on Blood's own parser |
+| `sera_toml` | `toml` | TOML, on Blood's own `toml` |
+| `sera_yaml` | `yaml` | YAML, on Blood's own `yaml` |
+| `sera_msgpack` | `msgpack` | MessagePack, on Blood's own `msgpack` |
+| `sera_cbor` | `cbor` | CBOR, on Blood's own `cbor` |
 
 ## What the derive covers
 
@@ -147,15 +216,17 @@ Sera reads or writes a small record with six fields in about 0.1 to 0.2 microsec
 
     blood test --engine vm --fuzz 30s tests/invariant_tests.blood tests/property_tests.blood
 
-This came out of [anomalyco/blood#2881](https://github.com/anomalyco/blood/issues/2881), and the tests include its example byte for byte. Sera isn't an official Blood project.
+## Contributing
+
+Bug reports, ideas and pull requests are welcome. For a bug, the type and the input that went wrong are the most useful things to include. A new feature should come with its invariant in [DESIGN.md](DESIGN.md#invariants) and a test for it.
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE). Sera isn't an official Blood project.
 
 ## Planned
 
-Nothing here has a date. Ideas and bug reports are welcome in the [issues](https://github.com/m-srk/sera/issues).
+Nothing here has a date.
 
 - **More types:** refined types, and dates and times, including MessagePack timestamps and CBOR tags.
 - **More enum layouts:** untagged, and with the tag and the content in two separate fields.

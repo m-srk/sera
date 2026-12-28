@@ -1,5 +1,5 @@
-/// The example from https://github.com/anomalyco/blood/issues/2881, and what else the issue asks
-/// for: nested records, sequences, optional fields and variants, in two formats.
+/// The example from https://github.com/anomalyco/blood/issues/2881, and what else it describes:
+/// nested records, sequences, optional fields and variants, in two formats.
 namespace sera_tests
 
 /// `data` is binary.
