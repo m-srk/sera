@@ -3,8 +3,8 @@ namespace sera_cbor
 
 pub fn encode<T: sera.Model>(x: T) -> Vec<u8> {
     let tape = sera.to_tape(x)
-    let e = cbor.Encoder.new()
     let tokens = tape.view_of()
+    let e = cbor.Encoder.with_capacity(tokens.len() * 8)
     for i in 0..tokens.len() {
         match tokens[i] {
             .Nil => e.null(),

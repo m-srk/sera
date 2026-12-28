@@ -13,7 +13,7 @@ Sera puts a small concrete layer in the middle:
 - `sera.Model` is the trait a type implements. It only knows about tokens.
 - A format package only translates tokens to and from bytes. It never sees your type.
 
-**The cost:** every value is copied through the tape, so Sera will be slower than a codec written for one format. We should measure that before claiming anything about speed. If Blood gains generic trait methods, the tape could go.
+**The cost:** every value goes through the tape, so writing takes about 2 to 5 times as long as code written for one format, and reading about 2 times. The README has the numbers. If Blood gains generic trait methods, the tape could go.
 
 ## Token rules
 
@@ -38,7 +38,3 @@ JSON can't tell binary data from a list of numbers, or `1` from `1.0`. Its reade
 
 1. **Extension types:** MessagePack timestamps and CBOR tags are refused for now.
 2. **Half floats:** a CBOR 16-bit float is read as `F64`.
-
-## Next
-
-Run the benchmarks in `bench` and publish the numbers.

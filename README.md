@@ -58,11 +58,26 @@ let order = try { sera_json.decode<Order>(text)? } catch {
 
 - JSON has no binary type, so `bytes` fields are lists of numbers there, as in `std.Json`.
 - No refined types, MessagePack timestamps or CBOR tags.
-- Values pass through an in-memory list of tokens, so this will be slower than code written for one format. `blood bench bench` compares the two; it needs Clang. [DESIGN.md](DESIGN.md) explains why it works this way.
+- Values pass through an in-memory list of tokens, so this is slower than code written for one format. See [Speed](#speed). [DESIGN.md](DESIGN.md) explains why it works this way.
 
 ## JSON
 
 `sera_json` writes the same JSON as `@derive(std.Json)` for the types in the tests, and each can read the other's. It ignores `@std.Json(..)` options, so use `@sera.Model(..)` for those. If JSON is all you need, `std.Json` is the simpler choice.
+
+## Speed
+
+Microseconds to write or read 200 small orders (`bench/orders_tests.blood`), against hand-written code on the same `msgpack` and `cbor` packages, and against `std.Json`:
+
+| | Other | Sera | Sera takes |
+|---|---|---|---|
+| MessagePack, write | 3.2 | 17 | 5.4x as long |
+| MessagePack, read | 16 | 34 | 2.2x |
+| CBOR, write | 4.2 | 19 | 4.4x |
+| CBOR, read | 25 | 44 | 1.8x |
+| JSON, write | 17 | 32 | 1.9x |
+| JSON, read | 17 | 41 | 2.4x |
+
+Medians from Blood 0.0.25 and Clang 18 in a Linux arm64 virtual machine on an Apple silicon Mac. Run your own with `blood bench bench`.
 
 ## Tests
 

@@ -18,7 +18,7 @@ priv struct Frame {
 pub fn encode<T: sera.Model>(x: T) -> str fails { sera.Bad } {
     let tape = sera.to_tape(x)
     let tokens = tape.view_of()
-    let out = std.bytes.Bytes.new()
+    let out = std.bytes.Bytes.with_capacity(tokens.len() * 8)
     let open: Vec<Frame> = []
     for i in 0..tokens.len() {
         let depth = open.len()
@@ -30,7 +30,7 @@ pub fn encode<T: sera.Model>(x: T) -> str fails { sera.Bad } {
             open[depth - 1].first = false
             if frame.at_key {
                 let .Text(key) = tokens[i] else { fail sera.Bad { at: i, expected: "a text key" } }
-                out.push_str(std.json.encode(key))
+                std.json.push_str(mut out, key)
                 out.push_byte(':')
                 open[depth - 1].at_key = false
                 continue
@@ -43,7 +43,7 @@ pub fn encode<T: sera.Model>(x: T) -> str fails { sera.Bad } {
             .Int(v) => out.push_i64(v),
             .F32(v) => out.push_str(std.json.encode(v)),
             .F64(v) => out.push_str(std.json.encode(v)),
-            .Text(v) => out.push_str(std.json.encode(v)),
+            .Text(v) => std.json.push_str(mut out, v),
             .Bytes(v) => put_bytes(mut out, v.view_of()),
             .Seq(n) => {
                 out.push_byte('[')

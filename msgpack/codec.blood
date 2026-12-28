@@ -3,8 +3,8 @@ namespace sera_msgpack
 
 pub fn encode<T: sera.Model>(x: T) -> Vec<u8> fails { msgpack.Error } {
     let tape = sera.to_tape(x)
-    let w = msgpack.Writer.new()
     let tokens = tape.view_of()
+    let w = msgpack.Writer.with_capacity(tokens.len() * 8)
     for i in 0..tokens.len() {
         match tokens[i] {
             .Nil => w.write_nil(),
