@@ -18,7 +18,7 @@ let toml = sera_toml.encode(block)?
 let yaml = sera_yaml.encode(block)?
 ```
 
-**Status:** 0.3 in development, for Blood 0.0.25. Early, like Blood itself. Expect breaking changes. [DESIGN.md](DESIGN.md) explains how it works.
+**Status:** 0.3, for Blood 0.0.25. Early, like Blood itself. Expect breaking changes. [DESIGN.md](DESIGN.md) explains how it works.
 
 ## Packages
 
@@ -34,12 +34,12 @@ let yaml = sera_yaml.encode(block)?
 Add the ones you need to `deps` in your `package.blood`:
 
 ```blood
-Dep { name: "sera", source: .Git { url: "https://github.com/m-srk/sera", branch: "main", path: "core" } }
-Dep { name: "sera_msgpack", source: .Git { url: "https://github.com/m-srk/sera", branch: "main", path: "msgpack" } }
-Dep { name: "sera_json", source: .Git { url: "https://github.com/m-srk/sera", branch: "main", path: "json" } }
+Dep { name: "sera", source: .Git { url: "https://github.com/m-srk/sera", tag: "v0.3.0", path: "core" } }
+Dep { name: "sera_msgpack", source: .Git { url: "https://github.com/m-srk/sera", tag: "v0.3.0", path: "msgpack" } }
+Dep { name: "sera_json", source: .Git { url: "https://github.com/m-srk/sera", tag: "v0.3.0", path: "json" } }
 ```
 
-The other formats work the same way. `main` can change at any time. The latest release, v0.2.0, has JSON, MessagePack and CBOR, without TOML, YAML and most of the options below.
+The other formats work the same way.
 
 ## What the derive covers
 
