@@ -5,6 +5,7 @@ Package {
         Dep { name: "sera" }
         Dep { name: "sera_msgpack" }
         Dep { name: "sera_cbor" }
+        Dep { name: "sera_json" }
         Dep { name: "cbor", source: .Blood }
     ]
 }

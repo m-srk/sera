@@ -32,9 +32,15 @@ pub const MAX_DEPTH: u64 = 128
 
 pub struct Tape {
     priv tokens: Vec<Token>
+    priv loose: bool
 }
 
-pub fn Tape.new() -> Tape { Tape { tokens: [] } }
+pub fn Tape.new() -> Tape { Tape { tokens: [], loose: false } }
+
+/// A tape read from a format that can't tell every kind of value apart, such as JSON. Reading it
+/// takes a sequence of numbers where the type wants binary data, and an integer where it wants a
+/// float.
+pub fn Tape.loose() -> Tape { Tape { tokens: [], loose: true } }
 pub fn Tape.view_of(t: Tape) -> [Token] { t.tokens.view_of() }
 
 pub fn Tape.put_nil(mut t: Tape) { t.tokens.push(.Nil) }
@@ -56,13 +62,14 @@ pub fn Tape.put_map(mut t: Tape, len: u64) { t.tokens.push(.Map(len)) }
 /// Reads a tape in order. It owns the tokens, so text and binary data move out without a copy.
 pub struct Cursor {
     priv tokens: Vec<Token>
+    priv loose: bool
     priv at: u64
     priv depth: u64
 }
 
 pub fn Cursor.new(move tape: Tape) -> Cursor {
-    let Tape { tokens } = move tape
-    Cursor { tokens, at: 0, depth: 0 }
+    let Tape { tokens, loose } = move tape
+    Cursor { tokens, loose, at: 0, depth: 0 }
 }
 pub fn Cursor.pos(c: Cursor) -> u64 { c.at }
 
@@ -105,11 +112,13 @@ pub fn Cursor.take_i64(mut c: Cursor, min: i64, max: i64) -> i64 fails { Bad } {
     fail Bad { at: c.at, expected: "a signed integer in range" }
 }
 
-/// Any float. An `F32` widens exactly.
+/// Any float. An `F32` widens exactly. From a loose tape, any number.
 pub fn Cursor.take_f64(mut c: Cursor) -> f64 fails { Bad } {
     if c.at < c.tokens.len() {
         if c.tokens[c.at] is .F64(v) { c.at += 1; return v }
         if c.tokens[c.at] is .F32(v) { c.at += 1; return v.to_f64() }
+        if c.loose && c.tokens[c.at] is .Uint(v) { c.at += 1; return v.to_f64() }
+        if c.loose && c.tokens[c.at] is .Int(v) { c.at += 1; return v.to_f64() }
     }
     fail Bad { at: c.at, expected: "a float" }
 }
@@ -132,6 +141,12 @@ pub fn Cursor.take_bytes(mut c: Cursor) -> Vec<u8> fails { Bad } {
             c.at += 1
             return v
         }
+    }
+    if c.loose && c.at < c.tokens.len() && c.tokens[c.at] is .Seq(_) {
+        let n = c.take_seq()?
+        let out: Vec<u8> = []
+        for _ in 0..n { out.push(c.take_u64(255)?.to_u8()) }
+        return out
     }
     fail Bad { at: c.at, expected: "binary data" }
 }

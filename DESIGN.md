@@ -26,19 +26,21 @@ Sera puts a small concrete layer in the middle:
 
 Reading ignores unknown fields, fails on repeated ones, and treats a missing `Option` as `.None`.
 
+## Loose formats
+
+JSON can't tell binary data from a list of numbers, or `1` from `1.0`. Its reader uses `Tape.loose()`, which lets a type ask for binary data or a float and accept those. MessagePack and CBOR stay strict.
+
 ## The derive
 
 `@derive(sera.Model)` (`core/derive.blood`) writes a map of the fields, and a loop that reads them back in any order. It refuses mistakes at compile time, such as two fields with one external name.
 
 ## Open questions
 
-1. **JSON:** `std.Json` has its own derive. Should Sera ship its own JSON adapter, so one derive covers JSON too?
-2. **Errors:** `sera.Bad` gives a token index. Users will want a field path or byte offset.
-3. **Extension types:** MessagePack timestamps and CBOR tags are refused for now.
-4. **Half floats:** a CBOR 16-bit float is read as `F64`.
+1. **Errors:** `sera.Bad` gives a token index. Users will want a field path or byte offset.
+2. **Extension types:** MessagePack timestamps and CBOR tags are refused for now.
+3. **Half floats:** a CBOR 16-bit float is read as `F64`.
 
 ## Next
 
 1. Benchmark against direct `msgpack` and `cbor` calls.
-2. Decide on JSON.
-3. Generic types.
+2. Generic types.

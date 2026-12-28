@@ -13,6 +13,7 @@ pub struct Block {
 let packed = sera_msgpack.encode(block)?
 let same = sera_msgpack.decode<Block>(packed)?
 let cbor = sera_cbor.encode(block)
+let json = sera_json.encode(block)?
 ```
 
 **Status:** 0.1, for Blood 0.0.25. Early, like Blood itself. Expect breaking changes.
@@ -24,6 +25,7 @@ let cbor = sera_cbor.encode(block)
 | `core` | `sera` | The `sera.Model` trait and its derive |
 | `msgpack` | `sera_msgpack` | MessagePack, on Blood's own `msgpack` |
 | `cbor` | `sera_cbor` | CBOR, on Blood's own `cbor` |
+| `json` | `sera_json` | JSON, on Blood's own parser. Not in v0.1.0 |
 
 Add the ones you need to `deps` in your `package.blood`:
 
@@ -41,9 +43,13 @@ Dep { name: "sera_msgpack", source: .Git { url: "https://github.com/m-srk/sera",
 
 ## Limits
 
-- No JSON yet. Use `std.Json` for that.
+- JSON has no binary type, so `bytes` fields are lists of numbers there, as in `std.Json`.
 - No generic types, refined types, MessagePack timestamps or CBOR tags.
 - Values pass through an in-memory list of tokens, so this will be slower than code written for one format. It hasn't been benchmarked. [DESIGN.md](DESIGN.md) explains why it works this way.
+
+## JSON
+
+`sera_json` writes the same JSON as `@derive(std.Json)` for the types in the tests, and each can read the other's. It ignores `@std.Json(..)` options, so use `@sera.Model(..)` for those. If JSON is all you need, `std.Json` is the simpler choice.
 
 ## Tests
 

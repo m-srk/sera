@@ -1,0 +1,124 @@
+/// JSON through `sera.Model`, checked against `std.Json` on the same types.
+namespace sera_tests
+
+@derive(sera.Model, std.Json)
+pub enum Status {
+    Idle
+    Busy { task: str, percent: f64 }
+    Pair(u8, str)
+}
+
+@derive(sera.Model, std.Json)
+pub struct Report {
+    @sera.Model(rename: "the name") @std.Json(rename: "the name") pub name: str
+    pub note: Option<str>
+    pub low: i64
+    pub high: u64
+    pub ratio: f64
+    pub small: f32
+    pub ok: bool
+    @sera.Model(bytes) pub raw: Vec<u8>
+    pub empty: Vec<u64>
+    pub grid: Vec<Vec<i32>>
+    pub states: Vec<Status>
+    pub counts: Map<str, u64>
+}
+
+priv fn report() -> Report {
+    let counts: Map<str, u64> = Map.new()
+    counts.insert("a \"b\"", 1)
+    counts.insert("é", 2)
+    Report {
+        name: "tab\there \\ \"quoted\" 😀 \x01",
+        note: .None,
+        low: std.i64.MIN,
+        high: std.u64.MAX,
+        ratio: 0.1,
+        small: 0.1f32,
+        ok: true,
+        raw: [0u8, 255u8],
+        empty: [],
+        grid: [[], [1], [-2, 3]],
+        states: [.Idle, .Busy { task: "x", percent: 50.0 }, .Pair(7, "y")],
+        counts,
+    }
+}
+
+test "the JSON is the same text that std.Json writes" {
+    let r = report()
+    assert sera_json.encode(r)? == std.json.encode(r)
+    let idle: Status = .Idle
+    assert sera_json.encode(idle)? == std.json.encode(idle)
+}
+
+test "Sera and std.Json read each other's JSON" {
+    let r = report()
+    let text = std.json.encode(r)
+    let ours = sera_json.decode<Report>(text)?
+    assert std.json.encode(ours) == text
+    let theirs = std.json.decode<Report>(sera_json.encode(r)?)?
+    assert std.json.encode(theirs) == text
+}
+
+test "the issue's record is the JSON the issue expects" {
+    let b = Block { bytes: [0u8, 255u8] }
+    assert sera_json.encode(b)? == "{\"data\":[0,255]}"
+    assert std.bytes.eq(sera_json.decode<Block>("{\"data\":[0,255]}")?.bytes, b"\x00\xff")
+}
+
+test "one value goes through all three formats" {
+    let d = drawing()
+    let a = sera_json.decode<Drawing>(sera_json.encode(d)?)?
+    let b = sera_msgpack.decode<Drawing>(sera_msgpack.encode(a)?)?
+    let c = sera_cbor.decode<Drawing>(sera_cbor.encode(b))?
+    assert same_drawing(d, c)
+}
+
+test "values that aren't objects work, with white space" {
+    assert sera_json.encode("hi")? == "\"hi\""
+    assert sera_json.decode<u8>(" 7 ")? == 7
+    let empty: Vec<u8> = []
+    assert sera_json.encode(empty)? == "[]"
+    let ints = sera_json.decode<Vec<f64>>("[1, -2, 2.5]")?
+    assert ints[0] == 1.0 && ints[1] == -2.0 && ints[2] == 2.5
+}
+
+priv fn json_why(text: str) -> str {
+    try {
+        let _ = sera_json.decode<Point>(text)?
+        "ok"
+    } catch {
+        sera.Bad { expected, .. } => expected.clone(),
+        std.json.Bad { .. } => "syntax",
+    }
+}
+
+test "bad JSON fails and says why" {
+    assert json_why("{\"y\":2,\"extra\":{\"a\":[1,{}]},\"x\":1}") == "ok"
+    assert json_why("{\"x\":1}") == "a field `y`"
+    assert json_why("{\"x\":1,\"x\":1,\"y\":2}") == "`x` only once"
+    assert json_why("{\"x\":1.5,\"y\":2}") == "a signed integer in range"
+    assert json_why("{\"x\":\"1\",\"y\":2}") == "a signed integer in range"
+    assert json_why("{\"x\":1,\"y\":2,}") == "syntax"
+    assert json_why("{\"x\":1,\"y\":2} 3") == "syntax"
+    assert json_why("") == "syntax"
+    let big: Option<Block> = try sera_json.decode<Block>("{\"data\":[256]}")
+    assert big is .None
+    let deep = ""
+    for _ in 0..5000 { deep.push("[") }
+    let d: Option<Tree> = try sera_json.decode<Tree>(deep)
+    assert d is .None
+}
+
+/// Puts a map key that isn't text.
+pub struct Wrong {}
+impl sera.Model for Wrong {
+    fn put(_x: Self, mut out: sera.Tape) { out.put_map(1); out.put_u64(1); out.put_u64(2) }
+    fn take(mut c: sera.Cursor) -> Wrong fails { sera.Bad } { c.skip()?; Wrong {} }
+    fn absent(at: u64) -> Wrong fails { sera.Bad } { fail sera.Bad { at, expected: "a value" } }
+}
+
+test "a hand-written type can't produce broken JSON" {
+    let w: Option<str> = try sera_json.encode(Wrong {})
+    assert w is .None
+}
