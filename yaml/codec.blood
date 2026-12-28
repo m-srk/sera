@@ -154,8 +154,8 @@ priv fn put_hex(mut out: std.bytes.Bytes, b: u8) {
     out.push_byte(digits[(b & 15).to_u64()])
 }
 
-/// The most values one document may hold once its aliases are expanded.
-priv const MAX_VALUES: u64 = 1_000_000
+/// The most values that aliases may add to one document. The parser limits the rest.
+priv const MAX_ALIASED: u64 = 100_000
 
 /// Reads a YAML document. Aliases are expanded, up to a limit. If the text holds more than one
 /// document, it fails. A key given twice in one map fails too.
@@ -163,26 +163,29 @@ pub fn decode<T: sera.Model>(text: str) -> T fails { yaml.Error, sera.Bad } {
     let doc = yaml.parse_all_with(text, yaml.Options { allow_duplicate_keys: false })?
     if doc.doc_count() > 1 { fail sera.Bad { at: 0, expected: "one YAML document" } }
     let tape = sera.Tape.loose()
-    let left = MAX_VALUES
+    let left = MAX_ALIASED
     match doc.root_id() {
-        .Some(root) => read(doc, root, mut tape, mut left, 0)?,
+        .Some(root) => read(doc, root, mut tape, mut left, 0, false)?,
         .None => tape.put_nil(),
     }
     sera.from_tape<T>(move tape)?
 }
 
-priv fn read(doc: yaml.Doc, id: yaml.NodeId, mut tape: sera.Tape, mut left: u64, depth: u64) fails { sera.Bad } {
-    if left == 0 { fail sera.Bad { at: 0, expected: "fewer values" } }
+priv fn read(doc: yaml.Doc, id: yaml.NodeId, mut tape: sera.Tape, mut left: u64, depth: u64, copied: bool) fails { sera.Bad } {
     // An alias can sit inside the very list or map that it names.
     if depth > sera.MAX_DEPTH { fail sera.Bad { at: 0, expected: "less nesting" } }
-    left -= 1
+    let aliased = copied || doc.kind(id) is .Alias
+    if aliased {
+        if left == 0 { fail sera.Bad { at: 0, expected: "aliases that add fewer values" } }
+        left -= 1
+    }
     let .Some(node) = doc.resolve(id) else { fail sera.Bad { at: 0, expected: "an alias to something defined earlier" } }
     match doc.kind(node) {
         .Seq => {
             tape.put_seq(doc.child_count(node))
             let next = doc.first_child(node)
             while next is .Some(child) {
-                read(doc, child, mut tape, mut left, depth + 1)?
+                read(doc, child, mut tape, mut left, depth + 1, aliased)?
                 next = doc.next_child(node, child)
             }
         },
@@ -194,7 +197,7 @@ priv fn read(doc: yaml.Doc, id: yaml.NodeId, mut tape: sera.Tape, mut left: u64,
                 let .Some(name) = doc.as_str(k) else { fail sera.Bad { at: 0, expected: "a map key that isn't a list or a map" } }
                 tape.move_text(move name)
                 let .Some(value) = doc.next_child(node, key) else { fail sera.Bad { at: 0, expected: "a value for each key" } }
-                read(doc, value, mut tape, mut left, depth + 1)?
+                read(doc, value, mut tape, mut left, depth + 1, aliased)?
                 next = doc.next_child(node, value)
             }
         },

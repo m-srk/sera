@@ -121,6 +121,8 @@ Sera reads or writes a small record with six fields in about 0.1 to 0.2 microsec
 
     blood test --engine vm
 
+The tests include property tests: random values have to survive every format, and damaged input must never crash. `blood test --engine vm --fuzz 30s tests/property_tests.blood` searches for longer.
+
 This came out of [anomalyco/blood#2881](https://github.com/anomalyco/blood/issues/2881), and the tests include its example byte for byte. Sera isn't an official Blood project.
 
 ## License

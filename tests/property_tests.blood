@@ -1,0 +1,112 @@
+/// Random data. Blood shrinks what fails to a small example and prints how to run it again.
+/// `blood test --engine vm --fuzz 60s property` looks for longer.
+namespace sera_tests
+
+@derive(sera.Model, std.Json, std.Draw)
+pub enum AnyKind {
+    Unit
+    Named { a: str, b: Option<i64> }
+    Pair(u8, str)
+    Deep { of: Vec<Option<bool>> }
+}
+
+@derive(sera.Model, std.Json, std.Draw)
+@sera.Model(tag: "kind", rename_all: "camelCase") @std.Json(tag: "kind", rename_all: "camelCase")
+pub enum AnyTagged { FirstOne, SecondOne { text: str, list: Vec<u8> } }
+
+@derive(sera.Model, std.Json, std.Draw)
+@sera.Model(rename_all: "kebab-case") @std.Json(rename_all: "kebab-case")
+pub struct Anything {
+    pub small: i8
+    pub signed: i64
+    pub half: u32
+    pub text: str
+    pub flag: bool
+    pub float: f64
+    pub single: f32
+    pub maybe_text: Option<str>
+    pub kinds: Vec<AnyKind>
+    pub tagged: AnyTagged
+    pub names: Map<str, Vec<i16>>
+    @sera.Model(omit_empty) @std.Json(omit_empty) pub sparse: Vec<str>
+    @sera.Model(bytes) pub raw: Vec<u8>
+}
+
+/// Equal, down to the sign of a zero. All NaNs count as the same: formats don't keep their
+/// payload bits.
+priv fn same(a: Anything, b: Anything) -> bool {
+    if a.float.is_nan() != b.float.is_nan() || a.single.is_nan() != b.single.is_nan() { return false }
+    let x = a.clone()
+    let y = b.clone()
+    if x.float.is_nan() { x.float = 0.0; y.float = 0.0 }
+    if x.single.is_nan() { x.single = 0.0f32; y.single = 0.0f32 }
+    // CBOR keeps every other value apart, so equal bytes mean equal values.
+    std.bytes.eq(sera_cbor.encode(x), sera_cbor.encode(y))
+}
+
+test "property: anything survives the binary formats" (_seed: u64, mut t: std.Tape) {
+    let x: Anything = t.draw()
+    assert same(x, sera_cbor.decode<Anything>(sera_cbor.encode(x))?)
+    assert same(x, sera_msgpack.decode<Anything>(sera_msgpack.encode(x)?)?)
+}
+
+test "property: anything survives JSON, and matches std.Json" (_seed: u64, mut t: std.Tape) {
+    let x: Anything = t.draw()
+    // JSON has no NaN or infinity.
+    t.assume(x.float.is_finite() && x.single.is_finite())
+    let text = sera_json.encode(x)?
+    assert text == std.json.encode(x)
+    assert same(x, sera_json.decode<Anything>(text)?)
+}
+
+test "property: anything survives TOML" (_seed: u64, mut t: std.Tape) {
+    let x: Anything = t.draw()
+    // TOML has no null, so a list can't hold `.None`.
+    for k in x.kinds { if k is .Deep { of } { for v in of { t.assume(v.is_some()) } } }
+    assert same(x, sera_toml.decode<Anything>(sera_toml.encode(x)?)?)
+}
+
+test "property: anything survives YAML" (_seed: u64, mut t: std.Tape) {
+    let x: Anything = t.draw()
+    assert same(x, sera_yaml.decode<Anything>(sera_yaml.encode(x)?)?)
+}
+
+/// Changes, drops or repeats a few bytes.
+priv fn damage(mut t: std.Tape, good: [u8]) -> Vec<u8> {
+    let out = good.to_vec()
+    for _ in 0..t.uint_span(1, 4) {
+        if out.len() == 0 { break }
+        let at = t.pick(out.len())
+        match t.pick(3) {
+            0 => out[at] = t.draw<u8>(),
+            1 => out.truncate(at),
+            _ => { let again = out.slice(0, at); out.push_bytes(again.view_of()) },
+        }
+    }
+    out
+}
+
+test "property: damaged binary input fails or reads, but never traps" (_seed: u64, mut t: std.Tape) {
+    let x: Anything = t.draw()
+    let c = damage(mut t, sera_cbor.encode(x))
+    let _: Option<Anything> = try sera_cbor.decode<Anything>(c)
+    let m = damage(mut t, sera_msgpack.encode(x)?)
+    let _: Option<Anything> = try sera_msgpack.decode<Anything>(m)
+    let noise = t.bytes(64)
+    let _: Option<Anything> = try sera_cbor.decode<Anything>(noise)
+    let _: Option<Tree> = try sera_msgpack.decode<Tree>(noise)
+}
+
+test "property: damaged text input fails or reads, but never traps" (_seed: u64, mut t: std.Tape) {
+    let x: Anything = t.draw()
+    let j = std.text.from_utf8_lossy(damage(mut t, sera_json.encode(x)?))
+    let _: Option<Anything> = try sera_json.decode<Anything>(j)
+    let y = std.text.from_utf8_lossy(damage(mut t, sera_yaml.encode(x)?))
+    let _: Option<Anything> = try sera_yaml.decode<Anything>(y)
+    let o = std.text.from_utf8_lossy(damage(mut t, sera_toml.encode(config())?))
+    let _: Option<Config> = try sera_toml.decode<Config>(o)
+    let noise = t.utf8(64)
+    let _: Option<AnyTagged> = try sera_json.decode<AnyTagged>(noise)
+    let _: Option<AnyTagged> = try sera_yaml.decode<AnyTagged>(noise)
+    let _: Option<AnyTagged> = try sera_toml.decode<AnyTagged>(noise)
+}

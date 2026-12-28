@@ -170,8 +170,11 @@ test "YAML aliases can't blow up or loop forever" {
         let p = names[i - 1].clone()
         bomb.push("${names[i]}: &${names[i]} [*$p,*$p,*$p,*$p,*$p,*$p,*$p,*$p,*$p,*$p]\n")
     }
-    let b: Option<Tree> = try sera_yaml.decode<Tree>(bomb)
-    assert b is .None
+    assert yaml_why(bomb) == "expected aliases that add fewer values"
+    // Without aliases there's no such limit.
+    let long = ""
+    for _ in 0..3000 { long.push("- {x: 1, y: 2}\n") }
+    assert yaml_why(long) == "ok"
     let l: Option<Tree> = try sera_yaml.decode<Tree>("&a {value: 1, children: [*a]}")
     assert l is .None
 }
