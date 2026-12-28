@@ -2,6 +2,8 @@
 
 # Sera
 
+[![HOL Blood scan](https://img.shields.io/endpoint?url=https%3A%2F%2Fhol.org%2Fapi%2Fregistry%2Fbadges%2Fblood%2Fawesome-sera)](https://hol.org/registry/blood-lang/awesome-sera/trust?utm_source=hol_marketplace&utm_medium=blood_badge&utm_campaign=blood&utm_content=awesome-sera&utm_term=awesome_blood)
+
 **Describe a Blood type once. Read and write it as JSON, TOML, YAML, MessagePack or CBOR.**
 
 [![CI](https://github.com/m-srk/sera/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/m-srk/sera/actions/workflows/ci.yml)
