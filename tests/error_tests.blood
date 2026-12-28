@@ -1,0 +1,37 @@
+/// What a failure says.
+namespace sera_tests
+
+priv fn says(text: str) -> str {
+    try {
+        let _ = sera_json.decode<Drawing>(text)?
+        "ok"
+    } catch {
+        std.json.Bad { .. } => "syntax",
+        e => e.message(),
+    }
+}
+
+test "a failure says where it is and what was there" {
+    let rest = ",\"tags\":{}}"
+    assert says("{\"title\":5") == "syntax"
+    assert says("{\"title\":5,\"shapes\":[]$rest") == "title: expected text, found 5"
+    assert says("{\"title\":\"t\",\"shapes\":{}$rest") == "shapes: expected a sequence, found a map"
+    assert says("{\"title\":\"t\"$rest") == "expected a field `shapes`"
+    assert says("[]") == "expected a map, found a sequence"
+    assert says("{\"title\":\"t\",\"shapes\":[\"Empty\",{\"Circle\":{\"center\":{\"x\":1,\"y\":null},\"radius\":1}}]$rest")
+        == "shapes[1].Circle.center.y: expected a signed integer in range, found null"
+    assert says("{\"title\":\"t\",\"shapes\":[{\"Circle\":{\"center\":{\"x\":1,\"y\":2}}}]$rest")
+        == "shapes[0].Circle: expected a field `radius`"
+    assert says("{\"title\":\"t\",\"shapes\":[{\"poly\":{\"points\":[{\"x\":1}]}}]$rest")
+        == "shapes[0].poly.points[0]: expected a field `y`"
+    assert says("{\"title\":\"t\",\"shapes\":[\"Square\"]$rest") == "shapes[0]: expected a known variant, found `Square`"
+    assert says("{\"title\":\"t\",\"shapes\":[],\"tags\":{\"a b\":-1}}")
+        == "tags[\"a b\"]: expected an unsigned integer in range, found -1"
+}
+
+test "binary data and lists of lists say where too" {
+    let why = try { let _ = sera_json.decode<Block>("{\"data\":[1,2,300]}")?; "ok" } catch { std.json.Bad { .. } => "syntax", e => e.message() }
+    assert why == "data[2]: expected an unsigned integer in range, found 300"
+    let grid = try { let _ = sera_json.decode<Vec<Vec<bool>>>("[[true],[false,1]]")?; "ok" } catch { std.json.Bad { .. } => "syntax", e => e.message() }
+    assert grid == "[1][1]: expected a bool, found 1"
+}

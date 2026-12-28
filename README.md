@@ -41,11 +41,24 @@ Dep { name: "sera_msgpack", source: .Git { url: "https://github.com/m-srk/sera",
 - **Reading:** fields can come in any order, and unknown ones are skipped. A missing `Option` is `.None`, and a missing field with a literal default gets that default. A repeated field fails.
 - **Enums:** a variant without fields is its name. One with fields is a one-entry map from its name.
 
+## Errors
+
+A failure says where it is and what was there:
+
+    shapes[1].Circle.center.y: expected a signed integer in range, found null
+
+```blood
+let order = try { sera_json.decode<Order>(text)? } catch {
+    std.json.Bad { at, .. } => fail Oops { why: "broken JSON at byte $at" },
+    e => fail Oops { why: e.message() },
+}
+```
+
 ## Limits
 
 - JSON has no binary type, so `bytes` fields are lists of numbers there, as in `std.Json`.
 - No refined types, MessagePack timestamps or CBOR tags.
-- Values pass through an in-memory list of tokens, so this will be slower than code written for one format. It hasn't been benchmarked. [DESIGN.md](DESIGN.md) explains why it works this way.
+- Values pass through an in-memory list of tokens, so this will be slower than code written for one format. `blood bench bench` compares the two; it needs Clang. [DESIGN.md](DESIGN.md) explains why it works this way.
 
 ## JSON
 

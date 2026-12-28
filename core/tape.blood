@@ -20,11 +20,38 @@ pub enum Token {
     Map(u64)
 }
 
-/// Decoding a type from tokens failed. `at` is a token index, not a byte offset.
+/// Decoding a type from tokens failed. [[Bad.message]] says it in one line, such as
+/// `shapes[1].Circle.radius: expected a float, found text`.
 @derive(Eq, Show)
 pub struct Bad {
+    /// A token index, not a byte offset.
     pub at: u64
+    /// Where in the data, such as `items[3].age`. Empty for the whole value.
+    pub path: str = ""
     pub expected: str
+    /// What was there instead. Empty when `expected` says it all.
+    pub found: str = ""
+}
+
+pub fn Bad.message(b: Bad) -> str {
+    let out = b.path.clone()
+    if out != "" { out.push(": ") }
+    out.push("expected ")
+    out.push(b.expected)
+    if b.found != "" {
+        out.push(", found ")
+        out.push(b.found)
+    }
+    out
+}
+
+/// The same failure seen from one level up, where it happened in `step`: a field's name, or an
+/// index such as `[3]`.
+pub fn Bad.within(b: Bad, step: str) -> Bad {
+    let path = step.clone()
+    if step != "" && b.path != "" && !b.path.starts_with("[") { path.push(".") }
+    path.push(b.path)
+    Bad { at: b.at, path, expected: b.expected.clone(), found: b.found.clone() }
 }
 
 /// Nesting limit while reading, so hostile input can't exhaust the stack.
@@ -71,6 +98,27 @@ pub fn Cursor.new(move tape: Tape) -> Cursor {
     let Tape { tokens, loose } = move tape
     Cursor { tokens, loose, at: 0, depth: 0 }
 }
+/// A failure at the next token, which it describes.
+@cold
+pub fn Cursor.bad(c: Cursor, expected: str) -> Bad {
+    let found = if c.at >= c.tokens.len() { "the end" } else { describe(c.tokens[c.at]) }
+    Bad { at: c.at, expected: expected.clone(), found }
+}
+
+priv fn describe(t: Token) -> str {
+    match t {
+        .Nil => "null",
+        .Bool(v) => if v { "true" } else { "false" },
+        .Uint(v) => "$v",
+        .Int(v) => "$v",
+        .F32(_) | .F64(_) => "a float",
+        .Text(_) => "text",
+        .Bytes(_) => "binary data",
+        .Seq(_) => "a sequence",
+        .Map(_) => "a map",
+    }
+}
+
 pub fn Cursor.pos(c: Cursor) -> u64 { c.at }
 
 pub fn Cursor.enter(mut c: Cursor) fails { Bad } {
@@ -80,7 +128,7 @@ pub fn Cursor.enter(mut c: Cursor) fails { Bad } {
 pub fn Cursor.leave(mut c: Cursor) { c.depth -= 1 }
 
 pub fn Cursor.expect_end(c: Cursor) fails { Bad } {
-    if c.at != c.tokens.len() { fail Bad { at: c.at, expected: "the end" } }
+    if c.at != c.tokens.len() { fail c.bad("the end") }
 }
 
 /// Consumes a `Nil` if it's next.
@@ -94,13 +142,13 @@ pub fn Cursor.take_nil(mut c: Cursor) -> bool {
 
 pub fn Cursor.take_bool(mut c: Cursor) -> bool fails { Bad } {
     if c.at < c.tokens.len() && c.tokens[c.at] is .Bool(v) { c.at += 1; return v }
-    fail Bad { at: c.at, expected: "a bool" }
+    fail c.bad("a bool")
 }
 
 /// An unsigned integer no larger than `max`.
 pub fn Cursor.take_u64(mut c: Cursor, max: u64) -> u64 fails { Bad } {
     if c.at < c.tokens.len() && c.tokens[c.at] is .Uint(v) && v <= max { c.at += 1; return v }
-    fail Bad { at: c.at, expected: "an unsigned integer in range" }
+    fail c.bad("an unsigned integer in range")
 }
 
 /// A signed integer in `min..=max`.
@@ -109,7 +157,7 @@ pub fn Cursor.take_i64(mut c: Cursor, min: i64, max: i64) -> i64 fails { Bad } {
         if c.tokens[c.at] is .Int(v) && v >= min { c.at += 1; return v }
         if c.tokens[c.at] is .Uint(v) && v <= max.to_u64() { c.at += 1; return v.to_i64() }
     }
-    fail Bad { at: c.at, expected: "a signed integer in range" }
+    fail c.bad("a signed integer in range")
 }
 
 /// Any float. An `F32` widens exactly. From a loose tape, any number.
@@ -120,7 +168,7 @@ pub fn Cursor.take_f64(mut c: Cursor) -> f64 fails { Bad } {
         if c.loose && c.tokens[c.at] is .Uint(v) { c.at += 1; return v.to_f64() }
         if c.loose && c.tokens[c.at] is .Int(v) { c.at += 1; return v.to_f64() }
     }
-    fail Bad { at: c.at, expected: "a float" }
+    fail c.bad("a float")
 }
 
 pub fn Cursor.take_text(mut c: Cursor) -> str fails { Bad } {
@@ -131,7 +179,7 @@ pub fn Cursor.take_text(mut c: Cursor) -> str fails { Bad } {
             return v
         }
     }
-    fail Bad { at: c.at, expected: "text" }
+    fail c.bad("text")
 }
 
 pub fn Cursor.take_bytes(mut c: Cursor) -> Vec<u8> fails { Bad } {
@@ -145,27 +193,30 @@ pub fn Cursor.take_bytes(mut c: Cursor) -> Vec<u8> fails { Bad } {
     if c.loose && c.at < c.tokens.len() && c.tokens[c.at] is .Seq(_) {
         let n = c.take_seq()?
         let out: Vec<u8> = []
-        for _ in 0..n { out.push(c.take_u64(255)?.to_u8()) }
+        for i in 0..n {
+            let byte = try { c.take_u64(255)? } catch { e => fail e.within("[$i]") }
+            out.push(byte.to_u8())
+        }
         return out
     }
-    fail Bad { at: c.at, expected: "binary data" }
+    fail c.bad("binary data")
 }
 
 pub fn Cursor.take_seq(mut c: Cursor) -> u64 fails { Bad } {
     if c.at < c.tokens.len() && c.tokens[c.at] is .Seq(n) { c.at += 1; return n }
-    fail Bad { at: c.at, expected: "a sequence" }
+    fail c.bad("a sequence")
 }
 
 pub fn Cursor.take_map(mut c: Cursor) -> u64 fails { Bad } {
     if c.at < c.tokens.len() && c.tokens[c.at] is .Map(n) { c.at += 1; return n }
-    fail Bad { at: c.at, expected: "a map" }
+    fail c.bad("a map")
 }
 
 /// Skips one whole value, such as an unknown field's. Doesn't recurse.
 pub fn Cursor.skip(mut c: Cursor) fails { Bad } {
     let pending: u64 = 1
     while pending > 0 {
-        if c.at >= c.tokens.len() { fail Bad { at: c.at, expected: "a value" } }
+        if c.at >= c.tokens.len() { fail c.bad("a value") }
         pending -= 1
         match c.tokens[c.at] {
             .Seq(n) => pending += n,

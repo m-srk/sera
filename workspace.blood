@@ -1,1 +1,1 @@
-Workspace { members: ["core", "msgpack", "cbor", "json", "tests"] }
+Workspace { members: ["core", "msgpack", "cbor", "json", "bench", "tests"] }

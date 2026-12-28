@@ -12,33 +12,37 @@ pub fn key(mut c: sera.Cursor) -> str fails { sera.Bad } { c.take_text()? }
 pub fn same(a: str, b: str) -> bool { a == b }
 pub fn skip(mut c: sera.Cursor) fails { sera.Bad } { c.skip()? }
 
-/// A failure that names the field or variant it's about.
+/// A failure that isn't about the next token. `inside` is the variant being read, or empty.
 @cold
-pub fn missing(c: sera.Cursor, what: str) -> sera.Bad { sera.Bad { at: c.pos(), expected: what.clone() } }
-
-pub fn fill<T: sera.Model>(mut c: sera.Cursor, mut slot: Option<T>, field: str) fails { sera.Bad } {
-    if slot.is_some() { fail missing(c, "`${field}` only once") }
-    slot = .Some(sera.Model.take<T>(mut c)?)
+priv fn wrong(c: sera.Cursor, inside: str, expected: str) -> sera.Bad {
+    sera.Bad { at: c.pos(), path: inside.clone(), expected: expected.clone() }
 }
 
-pub fn fill_blob(mut c: sera.Cursor, mut slot: Option<Vec<u8>>, field: str) fails { sera.Bad } {
-    if slot.is_some() { fail missing(c, "`${field}` only once") }
-    slot = .Some(c.take_bytes()?)
+pub fn fill<T: sera.Model>(mut c: sera.Cursor, mut slot: Option<T>, field: str, inside: str) fails { sera.Bad } {
+    if slot.is_some() { fail wrong(c, inside, "`${field}` only once") }
+    let value: T = try { sera.Model.take<T>(mut c)? } catch { e => fail e.within(field).within(inside) }
+    slot = .Some(move value)
 }
 
-pub fn finish<T: sera.Model>(c: sera.Cursor, move slot: Option<T>, field: str) -> T fails { sera.Bad } {
+pub fn fill_blob(mut c: sera.Cursor, mut slot: Option<Vec<u8>>, field: str, inside: str) fails { sera.Bad } {
+    if slot.is_some() { fail wrong(c, inside, "`${field}` only once") }
+    let value = try { c.take_bytes()? } catch { e => fail e.within(field).within(inside) }
+    slot = .Some(move value)
+}
+
+pub fn finish<T: sera.Model>(c: sera.Cursor, move slot: Option<T>, field: str, inside: str) -> T fails { sera.Bad } {
     match move slot {
         .Some(v) => v,
         .None => try { sera.Model.absent<T>(c.pos())? } catch {
-            sera.Bad { .. } => fail missing(c, "a field `${field}`"),
+            sera.Bad { .. } => fail wrong(c, inside, "a field `${field}`"),
         },
     }
 }
 
-pub fn finish_blob(c: sera.Cursor, move slot: Option<Vec<u8>>, field: str) -> Vec<u8> fails { sera.Bad } {
+pub fn finish_blob(c: sera.Cursor, move slot: Option<Vec<u8>>, field: str, inside: str) -> Vec<u8> fails { sera.Bad } {
     match move slot {
         .Some(v) => v,
-        .None => fail missing(c, "a field `${field}`"),
+        .None => fail wrong(c, inside, "a field `${field}`"),
     }
 }
 
@@ -54,14 +58,16 @@ pub fn is_bare(c: sera.Cursor) -> bool { c.at_text() }
 
 /// The variant's name, from `"Name"` or from the start of `{"Name": ..}`.
 pub fn open_variant(mut c: sera.Cursor) -> str fails { sera.Bad } {
-    if !c.at_text() && c.take_map()? != 1 { fail missing(c, "a map with one variant") }
+    if !c.at_text() && c.take_map()? != 1 { fail wrong(c, "", "a map with one variant") }
     c.take_text()?
 }
 
 pub fn expect_shape(c: sera.Cursor, bare: bool, want: bool, variant: str) fails { sera.Bad } {
     if bare != want {
-        fail missing(c, if want { "`${variant}` without fields" } else { "`${variant}` with its fields" })
+        fail wrong(c, "", if want { "`${variant}` without fields" } else { "`${variant}` with its fields" })
     }
 }
 
-pub fn no_variant(c: sera.Cursor) -> sera.Bad { missing(c, "a known variant") }
+pub fn no_variant(c: sera.Cursor, tag: str) -> sera.Bad {
+    sera.Bad { at: c.pos(), expected: "a known variant", found: "`${tag}`" }
+}

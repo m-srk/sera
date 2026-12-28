@@ -36,11 +36,9 @@ JSON can't tell binary data from a list of numbers, or `1` from `1.0`. Its reade
 
 ## Open questions
 
-1. **Errors:** `sera.Bad` gives a token index. Users will want a field path or byte offset.
-2. **Extension types:** MessagePack timestamps and CBOR tags are refused for now.
-3. **Half floats:** a CBOR 16-bit float is read as `F64`.
+1. **Extension types:** MessagePack timestamps and CBOR tags are refused for now.
+2. **Half floats:** a CBOR 16-bit float is read as `F64`.
 
 ## Next
 
-1. Benchmark against direct `msgpack` and `cbor` calls.
-2. Say where in the data an error is.
+Run the benchmarks in `bench` and publish the numbers.

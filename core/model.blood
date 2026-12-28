@@ -119,7 +119,10 @@ impl<T: Model> Model for Vec<T> {
         defer c.leave()
         let n = c.take_seq()?
         let out: Vec<T> = []
-        for _ in 0..n { out.push(Model.take<T>(mut c)?) }
+        for i in 0..n {
+            let item: T = try { Model.take<T>(mut c)? } catch { e => fail e.within("[$i]") }
+            out.push(move item)
+        }
         out
     }
     fn absent(at: u64) -> Vec<T> fails { Bad } { fail Bad { at, expected: "a required field" } }
@@ -165,8 +168,8 @@ impl<T: Model> Model for std.Map<str, T> {
         let out: std.Map<str, T> = std.Map.new<str, T>()
         for _ in 0..n {
             let key = c.take_text()?
-            if out.contains(key) { fail Bad { at: c.at, expected: "each key only once" } }
-            let value: T = Model.take<T>(mut c)?
+            if out.contains(key) { fail Bad { at: c.at, expected: "the key `$key` only once" } }
+            let value: T = try { Model.take<T>(mut c)? } catch { e => fail e.within("[\"$key\"]") }
             out.insert(move key, move value)
         }
         out

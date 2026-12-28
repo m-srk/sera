@@ -64,7 +64,7 @@ priv fn put_record(mut b: std.meta.Builder, s: std.meta.Schema, slots: Vec<Slot>
 }
 
 /// Reads a map into `s.target`, or into its `variant`. Fields can come in any order.
-priv fn take_record(mut b: std.meta.Builder, s: std.meta.Schema, slots: Vec<Slot>, variant: str, tag: str) -> std.meta.Expr fails { std.meta.Refused } {
+priv fn take_record(mut b: std.meta.Builder, s: std.meta.Schema, slots: Vec<Slot>, variant: str, variant_wire: str, tag: str) -> std.meta.Expr fails { std.meta.Refused } {
     let open_map = std.meta.declared_use(s, "sera.internal.open_map")?
     let key_fn = std.meta.declared_use(s, "sera.internal.key")?
     let same = std.meta.declared_use(s, "sera.internal.same")?
@@ -76,6 +76,7 @@ priv fn take_record(mut b: std.meta.Builder, s: std.meta.Schema, slots: Vec<Slot
     let finish_or = std.meta.declared_use(s, "sera.internal.finish_or")?
     let opt = std.meta.declared_use(s, "std.Option")?
     let c = std.meta.param(mut b, 0)
+    let inside = std.meta.str_lit(mut b, variant_wire)
     let str_ty = std.meta.push_ty(mut b, std.meta.TyNode.Str)
     let u64_ty = std.meta.u64_ty(mut b)
     let steps: Vec<std.meta.Step> = []
@@ -88,9 +89,9 @@ priv fn take_record(mut b: std.meta.Builder, s: std.meta.Schema, slots: Vec<Slot
         let slot = std.meta.local(mut b, std.meta.numbered("slot_".concat(tag), i))
         let key = std.meta.local(mut b, key_name)
         let read = if slots[i].blob {
-            quote { $(fill_blob)(mut $c, mut $slot, $wire)? }
+            quote { $(fill_blob)(mut $c, mut $slot, $wire, $inside)? }
         } else {
-            quote { $(fill)(mut $c, mut $slot, $wire)? }
+            quote { $(fill)(mut $c, mut $slot, $wire, $inside)? }
         }
         chain = quote { if $(same)($key, $wire) { $read } else { $chain } }
     }
@@ -113,9 +114,9 @@ priv fn take_record(mut b: std.meta.Builder, s: std.meta.Schema, slots: Vec<Slot
             },
             std.meta.Default.Computed => fail refuse(slots[i].field.name, "`sera.Model` only supports a default that is a plain literal"),
             std.meta.Default.Required => if slots[i].blob {
-                quote { $(finish_blob)($c, move $slot, $wire)? }
+                quote { $(finish_blob)($c, move $slot, $wire, $inside)? }
             } else {
-                quote { $(finish)($c, move $slot, $wire)? }
+                quote { $(finish)($c, move $slot, $wire, $inside)? }
             },
         }
         let name = std.meta.numbered("done_".concat(tag), i)
@@ -144,7 +145,7 @@ priv fn model_impl(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.R
     let (put, read) = match std.meta.def_info(s, s.target).shape {
         std.meta.DefShape.Struct { fields, .. } => {
             let slots = slots_of(s, fields)?
-            (put_record(mut b, s, slots, std.meta.struct_ops(0, fields))?, take_record(mut b, s, slots, "", "")?)
+            (put_record(mut b, s, slots, std.meta.struct_ops(0, fields))?, take_record(mut b, s, slots, "", "", "")?)
         },
         std.meta.DefShape.Enum { variants, .. } => enum_bodies(mut b, s, variants)?,
         _ => fail refuse("", "`sera.Model` needs a struct or an enum"),
@@ -179,7 +180,8 @@ priv fn enum_bodies(mut b: std.meta.Builder, s: std.meta.Schema, variants: Vec<s
     let out = std.meta.param(mut b, 1)
     let arms: Vec<std.meta.MatchArm> = []
     let seen: Set<str> = Set.new()
-    let chain = quote { fail $(no_variant)($c) }
+    let unknown_tag = std.meta.local(mut b, "variant_tag")
+    let chain = quote { fail $(no_variant)($c, $unknown_tag) }
     for k in 0..variants.len() {
         let i = variants.len() - 1 - k
         let v = variants[i]
@@ -198,7 +200,7 @@ priv fn enum_bodies(mut b: std.meta.Builder, s: std.meta.Schema, variants: Vec<s
         }
         arms.push(std.meta.arm(mut b, pat, write))
         let name = v.name.clone()
-        let make = if bare { std.meta.enum_unit(mut b, target, name) } else { take_record(mut b, s, slots, name, std.meta.numbered("v", i).concat("_"))? }
+        let make = if bare { std.meta.enum_unit(mut b, target, name) } else { take_record(mut b, s, slots, name, wire, std.meta.numbered("v", i).concat("_"))? }
         let tag = std.meta.local(mut b, "variant_tag")
         let is_name = std.meta.local(mut b, "variant_bare")
         chain = quote { if $(same)($tag, $text) { $(expect_shape)($c, $is_name, $bare, $text)?; $make } else { $chain } }

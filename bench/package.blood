@@ -1,0 +1,13 @@
+/// Sera against code written for one format. Run with `blood bench bench`.
+Package {
+    name: "sera_bench"
+    caps: []
+    deps: [
+        Dep { name: "sera" }
+        Dep { name: "sera_msgpack" }
+        Dep { name: "sera_cbor" }
+        Dep { name: "sera_json" }
+        Dep { name: "msgpack", source: .Blood }
+        Dep { name: "cbor", source: .Blood }
+    ]
+}

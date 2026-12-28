@@ -1,0 +1,258 @@
+/// 200 orders, encoded and decoded by Sera and by code written for one format.
+namespace sera_bench
+
+@derive(sera.Model, std.Json)
+pub struct Order {
+    pub id: u64
+    pub user: str
+    pub price: f64
+    pub paid: bool
+    pub note: Option<str>
+    pub tags: Vec<str>
+}
+
+priv fn orders() -> Vec<Order> {
+    let out: Vec<Order> = []
+    for i in 0..200u64 {
+        out.push(Order {
+            id: 10_000 + i,
+            user: "customer-number-${i}@example.com",
+            price: 19.25 + i.to_f64(),
+            paid: i % 2 == 0,
+            note: if i % 3 == 0 { .Some("leave at the door") } else { .None },
+            tags: ["new", "express"],
+        })
+    }
+    out
+}
+
+// By hand, with the packages Sera uses.
+
+priv fn direct_msgpack_encode(xs: Vec<Order>) -> Vec<u8> fails { msgpack.Error } {
+    let w = msgpack.Writer.new()
+    w.write_array_len(xs.len().to_u32())
+    for x in xs {
+        w.write_map_len(6)
+        w.write_str("id")?
+        w.write_uint64(x.id)
+        w.write_str("user")?
+        w.write_str(x.user)?
+        w.write_str("price")?
+        w.write_f64(x.price)
+        w.write_str("paid")?
+        w.write_bool(x.paid)
+        w.write_str("note")?
+        if x.note is .Some(v) { w.write_str(v)? } else { w.write_nil() }
+        w.write_str("tags")?
+        w.write_array_len(x.tags.len().to_u32())
+        for t in x.tags { w.write_str(t)? }
+    }
+    msgpack.Writer.finish(move w)
+}
+
+priv fn direct_msgpack_decode(data: [u8]) -> Vec<Order> fails { msgpack.Error } {
+    let r = msgpack.Reader.new(data)?
+    let n = r.read_array_len()?
+    let out: Vec<Order> = []
+    for _ in 0..n {
+        let x = Order { id: 0, user: "", price: 0.0, paid: false, note: .None, tags: [] }
+        let fields = r.read_map_len()?
+        for _ in 0..fields {
+            let key = r.read_str()?
+            if key == "id" { x.id = r.read_uint64()? }
+            else if key == "user" { x.user = r.read_str()? }
+            else if key == "price" { x.price = r.read_f64()? }
+            else if key == "paid" { x.paid = r.read_bool()? }
+            else if key == "note" {
+                if r.peek_kind()? is .Nil { r.read_nil()? } else { x.note = .Some(r.read_str()?) }
+            }
+            else if key == "tags" {
+                let k = r.read_array_len()?
+                for _ in 0..k { x.tags.push(r.read_str()?) }
+            }
+            else { r.skip_value()? }
+        }
+        out.push(move x)
+    }
+    r.expect_end()?
+    out
+}
+
+priv fn direct_cbor_encode(xs: Vec<Order>) -> Vec<u8> {
+    let e = cbor.Encoder.new()
+    e.array(xs.len())
+    for x in xs {
+        e.map(6)
+        e.text("id")
+        e.u64(x.id)
+        e.text("user")
+        e.text(x.user)
+        e.text("price")
+        e.f64(x.price)
+        e.text("paid")
+        e.bool(x.paid)
+        e.text("note")
+        if x.note is .Some(v) { e.text(v) } else { e.null() }
+        e.text("tags")
+        e.array(x.tags.len())
+        for t in x.tags { e.text(t) }
+    }
+    cbor.Encoder.finish(move e)
+}
+
+priv fn direct_cbor_decode(data: [u8]) -> Vec<Order> fails { cbor.Error } {
+    let d = cbor.Decoder.standard(data)?
+    let n = d.array(data)? ?? 0
+    let out: Vec<Order> = []
+    for _ in 0..n {
+        let x = Order { id: 0, user: "", price: 0.0, paid: false, note: .None, tags: [] }
+        let fields = d.map(data)? ?? 0
+        for _ in 0..fields {
+            let key = d.text(data)?
+            if key == "id" { x.id = d.u64(data)? }
+            else if key == "user" { x.user = d.text(data)? }
+            else if key == "price" { x.price = d.f64(data)? }
+            else if key == "paid" { x.paid = d.bool(data)? }
+            else if key == "note" {
+                if d.peek_kind(data)? is .Null { d.null(data)? } else { x.note = .Some(d.text(data)?) }
+            }
+            else if key == "tags" {
+                let k = d.array(data)? ?? 0
+                for _ in 0..k { x.tags.push(d.text(data)?) }
+            }
+            else { d.skip(data)? }
+        }
+        out.push(move x)
+    }
+    d.expect_end()?
+    out
+}
+
+test "both sides do the same work" {
+    let xs = orders()
+    let want = std.json.encode(xs)
+    let m = sera_msgpack.encode(xs)?
+    let c = sera_cbor.encode(xs)
+    assert std.bytes.eq(m, direct_msgpack_encode(xs)?)
+    assert std.bytes.eq(c, direct_cbor_encode(xs))
+    assert sera_json.encode(xs)? == want
+    assert std.json.encode(sera_msgpack.decode<Vec<Order>>(m)?) == want
+    assert std.json.encode(direct_msgpack_decode(m)?) == want
+    assert std.json.encode(sera_cbor.decode<Vec<Order>>(c)?) == want
+    assert std.json.encode(direct_cbor_decode(c)?) == want
+    assert std.json.encode(sera_json.decode<Vec<Order>>(want)?) == want
+}
+
+pub fn bench_msgpack_direct_encode(mut b: std.perf.Bencher) -> u64 {
+    let xs = orders()
+    let total: u64 = 0
+    while b.step() {
+        total = total.wrapping_add((try { direct_msgpack_encode(xs)? } catch { _ => return 0 }).len())
+    }
+    total
+}
+
+pub fn bench_msgpack_sera_encode(mut b: std.perf.Bencher) -> u64 {
+    let xs = orders()
+    let total: u64 = 0
+    while b.step() {
+        total = total.wrapping_add((try { sera_msgpack.encode(xs)? } catch { _ => return 0 }).len())
+    }
+    total
+}
+
+pub fn bench_msgpack_direct_decode(mut b: std.perf.Bencher) -> u64 {
+    let xs = orders()
+    let data = try { direct_msgpack_encode(xs)? } catch { _ => return 0 }
+    let total: u64 = 0
+    while b.step() {
+        total = total.wrapping_add((try { direct_msgpack_decode(data)? } catch { _ => return 0 }).len())
+    }
+    total
+}
+
+pub fn bench_msgpack_sera_decode(mut b: std.perf.Bencher) -> u64 {
+    let xs = orders()
+    let data = try { direct_msgpack_encode(xs)? } catch { _ => return 0 }
+    let total: u64 = 0
+    while b.step() {
+        total = total.wrapping_add((try { sera_msgpack.decode<Vec<Order>>(data)? } catch { _ => return 0 }).len())
+    }
+    total
+}
+
+pub fn bench_cbor_direct_encode(mut b: std.perf.Bencher) -> u64 {
+    let xs = orders()
+    let total: u64 = 0
+    while b.step() {
+        total = total.wrapping_add((direct_cbor_encode(xs)).len())
+    }
+    total
+}
+
+pub fn bench_cbor_sera_encode(mut b: std.perf.Bencher) -> u64 {
+    let xs = orders()
+    let total: u64 = 0
+    while b.step() {
+        total = total.wrapping_add((sera_cbor.encode(xs)).len())
+    }
+    total
+}
+
+pub fn bench_cbor_direct_decode(mut b: std.perf.Bencher) -> u64 {
+    let xs = orders()
+    let data = direct_cbor_encode(xs)
+    let total: u64 = 0
+    while b.step() {
+        total = total.wrapping_add((try { direct_cbor_decode(data)? } catch { _ => return 0 }).len())
+    }
+    total
+}
+
+pub fn bench_cbor_sera_decode(mut b: std.perf.Bencher) -> u64 {
+    let xs = orders()
+    let data = direct_cbor_encode(xs)
+    let total: u64 = 0
+    while b.step() {
+        total = total.wrapping_add((try { sera_cbor.decode<Vec<Order>>(data)? } catch { _ => return 0 }).len())
+    }
+    total
+}
+
+pub fn bench_json_std_encode(mut b: std.perf.Bencher) -> u64 {
+    let xs = orders()
+    let total: u64 = 0
+    while b.step() {
+        total = total.wrapping_add((std.json.encode(xs)).len())
+    }
+    total
+}
+
+pub fn bench_json_sera_encode(mut b: std.perf.Bencher) -> u64 {
+    let xs = orders()
+    let total: u64 = 0
+    while b.step() {
+        total = total.wrapping_add((try { sera_json.encode(xs)? } catch { _ => return 0 }).len())
+    }
+    total
+}
+
+pub fn bench_json_std_decode(mut b: std.perf.Bencher) -> u64 {
+    let xs = orders()
+    let data = std.json.encode(xs)
+    let total: u64 = 0
+    while b.step() {
+        total = total.wrapping_add((try { std.json.decode<Vec<Order>>(data)? } catch { _ => return 0 }).len())
+    }
+    total
+}
+
+pub fn bench_json_sera_decode(mut b: std.perf.Bencher) -> u64 {
+    let xs = orders()
+    let data = std.json.encode(xs)
+    let total: u64 = 0
+    while b.step() {
+        total = total.wrapping_add((try { sera_json.decode<Vec<Order>>(data)? } catch { _ => return 0 }).len())
+    }
+    total
+}
