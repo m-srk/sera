@@ -1,0 +1,175 @@
+/// What a type implements once so that every format can use it.
+namespace sera
+
+/// `put` writes exactly one value and `take` reads exactly one. `absent` is what a missing field
+/// becomes: only `Option` has an answer, everything else fails.
+///
+/// `@derive(sera.Model)` writes all three for a struct or an enum. See [[Attrs]] for its options.
+@deriver(sera.derive_model, attrs: sera.Attrs, uses: [
+    sera.Bad, std.Option, std.Vec,
+    sera.internal.map, sera.internal.name, sera.internal.blob,
+    sera.internal.enter, sera.internal.leave, sera.internal.open_map, sera.internal.key,
+    sera.internal.same, sera.internal.skip, sera.internal.fill, sera.internal.fill_blob,
+    sera.internal.finish, sera.internal.finish_blob, sera.internal.finish_or,
+    sera.internal.is_bare, sera.internal.open_variant, sera.internal.expect_shape,
+    sera.internal.no_variant,
+])
+pub trait Model {
+    fn put(x: Self, mut out: Tape);
+    fn take(mut c: Cursor) -> Self from {} fails { Bad };
+    fn absent(at: u64) -> Self from {} fails { Bad };
+}
+
+/// The tokens of one value.
+pub fn to_tape<T: Model>(x: T) -> Tape {
+    let out = Tape.new()
+    Model.put(x, mut out)
+    out
+}
+
+/// One value from the whole of `tape`.
+pub fn from_tape<T: Model>(move tape: Tape) -> T fails { Bad } {
+    let c = Cursor.new(move tape)
+    let x: T = Model.take<T>(mut c)?
+    c.expect_end()?
+    x
+}
+
+impl Model for bool {
+    fn put(x: Self, mut out: Tape) { out.put_bool(x) }
+    fn take(mut c: Cursor) -> bool fails { Bad } { c.take_bool()? }
+    fn absent(at: u64) -> bool fails { Bad } { fail Bad { at, expected: "a required field" } }
+}
+
+impl Model for str {
+    fn put(x: Self, mut out: Tape) { out.put_text(x) }
+    fn take(mut c: Cursor) -> str fails { Bad } { c.take_text()? }
+    fn absent(at: u64) -> str fails { Bad } { fail Bad { at, expected: "a required field" } }
+}
+
+impl Model for u8 {
+    fn put(x: Self, mut out: Tape) { out.put_u64(x.to_u64()) }
+    fn take(mut c: Cursor) -> u8 fails { Bad } { c.take_u64(std.u8.MAX.to_u64())?.to_u8() }
+    fn absent(at: u64) -> u8 fails { Bad } { fail Bad { at, expected: "a required field" } }
+}
+
+impl Model for u16 {
+    fn put(x: Self, mut out: Tape) { out.put_u64(x.to_u64()) }
+    fn take(mut c: Cursor) -> u16 fails { Bad } { c.take_u64(std.u16.MAX.to_u64())?.to_u16() }
+    fn absent(at: u64) -> u16 fails { Bad } { fail Bad { at, expected: "a required field" } }
+}
+
+impl Model for u32 {
+    fn put(x: Self, mut out: Tape) { out.put_u64(x.to_u64()) }
+    fn take(mut c: Cursor) -> u32 fails { Bad } { c.take_u64(std.u32.MAX.to_u64())?.to_u32() }
+    fn absent(at: u64) -> u32 fails { Bad } { fail Bad { at, expected: "a required field" } }
+}
+
+impl Model for u64 {
+    fn put(x: Self, mut out: Tape) { out.put_u64(x) }
+    fn take(mut c: Cursor) -> u64 fails { Bad } { c.take_u64(std.u64.MAX)? }
+    fn absent(at: u64) -> u64 fails { Bad } { fail Bad { at, expected: "a required field" } }
+}
+
+impl Model for i8 {
+    fn put(x: Self, mut out: Tape) { out.put_i64(x.to_i64()) }
+    fn take(mut c: Cursor) -> i8 fails { Bad } { c.take_i64(std.i8.MIN.to_i64(), std.i8.MAX.to_i64())?.to_i8() }
+    fn absent(at: u64) -> i8 fails { Bad } { fail Bad { at, expected: "a required field" } }
+}
+
+impl Model for i16 {
+    fn put(x: Self, mut out: Tape) { out.put_i64(x.to_i64()) }
+    fn take(mut c: Cursor) -> i16 fails { Bad } { c.take_i64(std.i16.MIN.to_i64(), std.i16.MAX.to_i64())?.to_i16() }
+    fn absent(at: u64) -> i16 fails { Bad } { fail Bad { at, expected: "a required field" } }
+}
+
+impl Model for i32 {
+    fn put(x: Self, mut out: Tape) { out.put_i64(x.to_i64()) }
+    fn take(mut c: Cursor) -> i32 fails { Bad } { c.take_i64(std.i32.MIN.to_i64(), std.i32.MAX.to_i64())?.to_i32() }
+    fn absent(at: u64) -> i32 fails { Bad } { fail Bad { at, expected: "a required field" } }
+}
+
+impl Model for i64 {
+    fn put(x: Self, mut out: Tape) { out.put_i64(x) }
+    fn take(mut c: Cursor) -> i64 fails { Bad } { c.take_i64(std.i64.MIN, std.i64.MAX)? }
+    fn absent(at: u64) -> i64 fails { Bad } { fail Bad { at, expected: "a required field" } }
+}
+
+impl Model for f32 {
+    fn put(x: Self, mut out: Tape) { out.put_f32(x) }
+    fn take(mut c: Cursor) -> f32 fails { Bad } { c.take_f64()?.to_f32() }
+    fn absent(at: u64) -> f32 fails { Bad } { fail Bad { at, expected: "a required field" } }
+}
+
+impl Model for f64 {
+    fn put(x: Self, mut out: Tape) { out.put_f64(x) }
+    fn take(mut c: Cursor) -> f64 fails { Bad } { c.take_f64()? }
+    fn absent(at: u64) -> f64 fails { Bad } { fail Bad { at, expected: "a required field" } }
+}
+
+/// `Vec<u8>` is a sequence of numbers here. A field that holds binary data says so, and uses
+/// `Tape.put_bytes` and `Cursor.take_bytes` instead.
+impl<T: Model> Model for Vec<T> {
+    fn put(x: Self, mut out: Tape) {
+        out.put_seq(x.len())
+        for i in 0..x.len() { Model.put(x[i], mut out) }
+    }
+    fn take(mut c: Cursor) -> Vec<T> fails { Bad } {
+        c.enter()?
+        defer c.leave()
+        let n = c.take_seq()?
+        let out: Vec<T> = []
+        for _ in 0..n { out.push(Model.take<T>(mut c)?) }
+        out
+    }
+    fn absent(at: u64) -> Vec<T> fails { Bad } { fail Bad { at, expected: "a required field" } }
+}
+
+/// `.None` is `Nil`. `Option<Option<T>>` can't tell its two empty values apart.
+impl<T: Model> Model for Option<T> {
+    fn put(x: Self, mut out: Tape) {
+        match x {
+            .Some(v) => Model.put(v, mut out),
+            .None => out.put_nil(),
+        }
+    }
+    fn take(mut c: Cursor) -> Option<T> fails { Bad } {
+        if c.take_nil() { return .None }
+        .Some(Model.take<T>(mut c)?)
+    }
+    fn absent(_at: u64) -> Option<T> fails { Bad } { .None }
+}
+
+/// Same as the value it holds.
+impl<T: Model + std.Clone> Model for std.Box<T> {
+    fn put(x: Self, mut out: Tape) { Model.put<T>(x.view(), mut out) }
+    fn take(mut c: Cursor) -> std.Box<T> fails { Bad } { std.Box.new(Model.take<T>(mut c)?) }
+    fn absent(at: u64) -> std.Box<T> fails { Bad } { fail Bad { at, expected: "a required field" } }
+}
+
+/// A map with text keys. A key given twice fails.
+impl<T: Model> Model for std.Map<str, T> {
+    fn put(x: Self, mut out: Tape) {
+        out.put_map(x.len())
+        let keys = x.keys_view()
+        let values = x.values_view()
+        for i in 0..keys.len() {
+            out.put_text(keys[i])
+            Model.put(values[i], mut out)
+        }
+    }
+    fn take(mut c: Cursor) -> std.Map<str, T> fails { Bad } {
+        c.enter()?
+        defer c.leave()
+        let n = c.take_map()?
+        let out: std.Map<str, T> = std.Map.new<str, T>()
+        for _ in 0..n {
+            let key = c.take_text()?
+            if out.contains(key) { fail Bad { at: c.at, expected: "each key only once" } }
+            let value: T = Model.take<T>(mut c)?
+            out.insert(move key, move value)
+        }
+        out
+    }
+    fn absent(at: u64) -> std.Map<str, T> fails { Bad } { fail Bad { at, expected: "a required field" } }
+}

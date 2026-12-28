@@ -1,0 +1,6 @@
+/// `sera`: describe a type once, read and write it in any format. No host access.
+Package {
+    name: "sera"
+    version: "0.1.0"
+    caps: []
+}

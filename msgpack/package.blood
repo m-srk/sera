@@ -1,0 +1,10 @@
+/// `sera_msgpack`: connects `sera.Model` types to Blood's own `msgpack` package.
+Package {
+    name: "sera_msgpack"
+    version: "0.1.0"
+    caps: []
+    deps: [
+        Dep { name: "sera" }
+        Dep { name: "msgpack", source: .Blood }
+    ]
+}

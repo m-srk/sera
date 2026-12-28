@@ -1,0 +1,165 @@
+/// The shared data model: a flat list of tokens between a type and a format.
+namespace sera
+
+/// One value, or the header of a container whose contents follow it.
+pub enum Token {
+    Nil
+    Bool(bool)
+    /// Every non-negative integer, whatever its declared type.
+    Uint(u64)
+    /// Negative integers only (`Tape.put_i64` keeps this true).
+    Int(i64)
+    F32(f32)
+    F64(f64)
+    Text(str)
+    /// Binary data. Never the same thing as a `Seq` of `u8`.
+    Bytes(Vec<u8>)
+    /// The next `n` values are its items.
+    Seq(u64)
+    /// The next `2 * n` values are its keys and values, alternating.
+    Map(u64)
+}
+
+/// Decoding a type from tokens failed. `at` is a token index, not a byte offset.
+@derive(Eq, Show)
+pub struct Bad {
+    pub at: u64
+    pub expected: str
+}
+
+/// Nesting limit while reading, so hostile input can't exhaust the stack.
+pub const MAX_DEPTH: u64 = 128
+
+pub struct Tape {
+    priv tokens: Vec<Token>
+}
+
+pub fn Tape.new() -> Tape { Tape { tokens: [] } }
+pub fn Tape.view_of(t: Tape) -> [Token] { t.tokens.view_of() }
+
+pub fn Tape.put_nil(mut t: Tape) { t.tokens.push(.Nil) }
+pub fn Tape.put_bool(mut t: Tape, v: bool) { t.tokens.push(.Bool(v)) }
+pub fn Tape.put_u64(mut t: Tape, v: u64) { t.tokens.push(.Uint(v)) }
+pub fn Tape.put_i64(mut t: Tape, v: i64) {
+    if v < 0 { t.tokens.push(.Int(v)) } else { t.tokens.push(.Uint(v.to_u64())) }
+}
+pub fn Tape.put_f32(mut t: Tape, v: f32) { t.tokens.push(.F32(v)) }
+pub fn Tape.put_f64(mut t: Tape, v: f64) { t.tokens.push(.F64(v)) }
+pub fn Tape.put_text(mut t: Tape, v: str) { t.tokens.push(.Text(v.clone())) }
+pub fn Tape.put_bytes(mut t: Tape, v: [u8]) { t.tokens.push(.Bytes(v.to_vec())) }
+/// Like `put_text` and `put_bytes`, but without a copy.
+pub fn Tape.move_text(mut t: Tape, move v: str) { t.tokens.push(.Text(v)) }
+pub fn Tape.move_bytes(mut t: Tape, move v: Vec<u8>) { t.tokens.push(.Bytes(v)) }
+pub fn Tape.put_seq(mut t: Tape, len: u64) { t.tokens.push(.Seq(len)) }
+pub fn Tape.put_map(mut t: Tape, len: u64) { t.tokens.push(.Map(len)) }
+
+/// Reads a tape in order. It owns the tokens, so text and binary data move out without a copy.
+pub struct Cursor {
+    priv tokens: Vec<Token>
+    priv at: u64
+    priv depth: u64
+}
+
+pub fn Cursor.new(move tape: Tape) -> Cursor {
+    let Tape { tokens } = move tape
+    Cursor { tokens, at: 0, depth: 0 }
+}
+pub fn Cursor.pos(c: Cursor) -> u64 { c.at }
+
+pub fn Cursor.enter(mut c: Cursor) fails { Bad } {
+    if c.depth >= MAX_DEPTH { fail Bad { at: c.at, expected: "less nesting" } }
+    c.depth += 1
+}
+pub fn Cursor.leave(mut c: Cursor) { c.depth -= 1 }
+
+pub fn Cursor.expect_end(c: Cursor) fails { Bad } {
+    if c.at != c.tokens.len() { fail Bad { at: c.at, expected: "the end" } }
+}
+
+/// Consumes a `Nil` if it's next.
+pub fn Cursor.take_nil(mut c: Cursor) -> bool {
+    if c.at < c.tokens.len() && c.tokens[c.at] is .Nil {
+        c.at += 1
+        return true
+    }
+    false
+}
+
+pub fn Cursor.take_bool(mut c: Cursor) -> bool fails { Bad } {
+    if c.at < c.tokens.len() && c.tokens[c.at] is .Bool(v) { c.at += 1; return v }
+    fail Bad { at: c.at, expected: "a bool" }
+}
+
+/// An unsigned integer no larger than `max`.
+pub fn Cursor.take_u64(mut c: Cursor, max: u64) -> u64 fails { Bad } {
+    if c.at < c.tokens.len() && c.tokens[c.at] is .Uint(v) && v <= max { c.at += 1; return v }
+    fail Bad { at: c.at, expected: "an unsigned integer in range" }
+}
+
+/// A signed integer in `min..=max`.
+pub fn Cursor.take_i64(mut c: Cursor, min: i64, max: i64) -> i64 fails { Bad } {
+    if c.at < c.tokens.len() {
+        if c.tokens[c.at] is .Int(v) && v >= min { c.at += 1; return v }
+        if c.tokens[c.at] is .Uint(v) && v <= max.to_u64() { c.at += 1; return v.to_i64() }
+    }
+    fail Bad { at: c.at, expected: "a signed integer in range" }
+}
+
+/// Any float. An `F32` widens exactly.
+pub fn Cursor.take_f64(mut c: Cursor) -> f64 fails { Bad } {
+    if c.at < c.tokens.len() {
+        if c.tokens[c.at] is .F64(v) { c.at += 1; return v }
+        if c.tokens[c.at] is .F32(v) { c.at += 1; return v.to_f64() }
+    }
+    fail Bad { at: c.at, expected: "a float" }
+}
+
+pub fn Cursor.take_text(mut c: Cursor) -> str fails { Bad } {
+    if c.at < c.tokens.len() && c.tokens[c.at] is .Text(_) {
+        let token = std.mem.replace(mut c.tokens[c.at], .Nil)
+        if move token is .Text(v) {
+            c.at += 1
+            return v
+        }
+    }
+    fail Bad { at: c.at, expected: "text" }
+}
+
+pub fn Cursor.take_bytes(mut c: Cursor) -> Vec<u8> fails { Bad } {
+    if c.at < c.tokens.len() && c.tokens[c.at] is .Bytes(_) {
+        let token = std.mem.replace(mut c.tokens[c.at], .Nil)
+        if move token is .Bytes(v) {
+            c.at += 1
+            return v
+        }
+    }
+    fail Bad { at: c.at, expected: "binary data" }
+}
+
+pub fn Cursor.take_seq(mut c: Cursor) -> u64 fails { Bad } {
+    if c.at < c.tokens.len() && c.tokens[c.at] is .Seq(n) { c.at += 1; return n }
+    fail Bad { at: c.at, expected: "a sequence" }
+}
+
+pub fn Cursor.take_map(mut c: Cursor) -> u64 fails { Bad } {
+    if c.at < c.tokens.len() && c.tokens[c.at] is .Map(n) { c.at += 1; return n }
+    fail Bad { at: c.at, expected: "a map" }
+}
+
+/// Skips one whole value, such as an unknown field's. Doesn't recurse.
+pub fn Cursor.skip(mut c: Cursor) fails { Bad } {
+    let pending: u64 = 1
+    while pending > 0 {
+        if c.at >= c.tokens.len() { fail Bad { at: c.at, expected: "a value" } }
+        pending -= 1
+        match c.tokens[c.at] {
+            .Seq(n) => pending += n,
+            .Map(n) => pending += 2 * n,
+            _ => {},
+        }
+        c.at += 1
+    }
+}
+
+/// Whether the next token is `Text`.
+pub fn Cursor.at_text(c: Cursor) -> bool { c.at < c.tokens.len() && c.tokens[c.at] is .Text(_) }

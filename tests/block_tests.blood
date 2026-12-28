@@ -1,0 +1,150 @@
+/// The example from https://github.com/anomalyco/blood/issues/2881, and what else the issue asks
+/// for: nested records, sequences, optional fields and variants, in two formats.
+namespace sera_tests
+
+/// `data` is binary.
+@derive(sera.Model)
+pub struct Block {
+    @sera.Model(rename: "data", bytes) pub bytes: Vec<u8>
+}
+
+/// `data` is a sequence of numbers, although it's the same type in memory.
+@derive(sera.Model)
+pub struct Numbers {
+    @sera.Model(rename: "data") pub bytes: Vec<u8>
+}
+
+@derive(sera.Model, Eq)
+pub struct Point { pub x: i32, pub y: i32 }
+
+@derive(sera.Model, Eq)
+pub enum Shape {
+    Empty
+    Circle { center: Point, radius: f64 }
+    Pair(u8, str)
+    @sera.Model(rename: "poly") Polygon { points: Vec<Point> }
+}
+
+@derive(sera.Model)
+pub struct Drawing {
+    pub title: str
+    pub note: Option<str>
+    pub scale: u32 = 1
+    pub visible: bool = true
+    pub shapes: Vec<Shape>
+    pub tags: Map<str, u64>
+}
+
+@derive(sera.Model)
+pub struct Tree { pub value: i64, pub children: Vec<Tree> }
+
+priv fn drawing() -> Drawing {
+    let tags: Map<str, u64> = Map.new()
+    tags.insert("big", 18446744073709551615)
+    Drawing {
+        title: "naïve ✓",
+        note: .Some("hi"),
+        scale: 70000,
+        visible: false,
+        shapes: [
+            .Empty,
+            .Circle { center: Point { x: -1, y: -2147483648 }, radius: 1.5 },
+            .Pair(255, "two"),
+            .Polygon { points: [Point { x: 1, y: 2 }, Point { x: 3, y: 4 }] },
+        ],
+        tags,
+    }
+}
+
+priv fn same_drawing(a: Drawing, b: Drawing) -> bool {
+    a.title == b.title && a.note == b.note && a.scale == b.scale && a.visible == b.visible
+        && a.shapes == b.shapes && a.tags.len() == b.tags.len()
+        && a.tags.get_cloned("big") == b.tags.get_cloned("big")
+}
+
+test "one record gives the issue's exact MessagePack and CBOR bytes" {
+    let b = Block { bytes: [0u8, 255u8] }
+    assert std.bytes.eq(sera_msgpack.encode(b)?, b"\x81\xa4data\xc4\x02\x00\xff")
+    assert std.bytes.eq(sera_cbor.encode(b), b"\xa1\x64data\x42\x00\xff")
+}
+
+test "both formats read the record back" {
+    let m = sera_msgpack.decode<Block>(b"\x81\xa4data\xc4\x02\x00\xff")?
+    assert std.bytes.eq(m.bytes, b"\x00\xff")
+    let c = sera_cbor.decode<Block>(b"\xa1\x64data\x42\x00\xff")?
+    assert std.bytes.eq(c.bytes, b"\x00\xff")
+}
+
+test "a sequence of numbers stays distinct from binary data" {
+    let x = Numbers { bytes: [0u8, 255u8] }
+    let m = sera_msgpack.encode(x)?
+    let c = sera_cbor.encode(x)
+    assert std.bytes.eq(m, b"\x81\xa4data\x92\x00\xcc\xff")
+    assert std.bytes.eq(c, b"\xa1\x64data\x82\x00\x18\xff")
+    let as_block: Option<Block> = try sera_msgpack.decode<Block>(m)
+    assert as_block is .None
+    let as_block2: Option<Block> = try sera_cbor.decode<Block>(c)
+    assert as_block2 is .None
+}
+
+test "nested records, options, maps and every kind of variant survive both formats" {
+    let d = drawing()
+    let m = sera_msgpack.decode<Drawing>(sera_msgpack.encode(d)?)?
+    assert same_drawing(d, m)
+    let c = sera_cbor.decode<Drawing>(sera_cbor.encode(d))?
+    assert same_drawing(d, c)
+}
+
+test "a variant is its name, or a map from its name" {
+    assert std.bytes.eq(sera_cbor.encode(Shape.Empty), b"\x65Empty")
+    let poly: Shape = .Polygon { points: [] }
+    assert std.bytes.eq(sera_cbor.encode(poly), b"\xa1\x64poly\xa1\x66points\x80")
+}
+
+test "a type that contains itself works" {
+    let t = Tree { value: 1, children: [Tree { value: -2, children: [] }, Tree { value: 3, children: [] }] }
+    let back = sera_cbor.decode<Tree>(sera_cbor.encode(t))?
+    assert back.children.len() == 2 && back.children[0].value == -2 && back.children[1].value == 3
+}
+
+test "any field order, unknown fields, and missing optional or default fields are fine" {
+    // {"zzz": [{"a": 1}], "tags": {}, "shapes": [], "title": "t"}
+    let d = sera_cbor.decode<Drawing>(b"\xa4\x63zzz\x81\xa1\x61a\x01\x64tags\xa0\x66shapes\x80\x65title\x61t")?
+    assert d.title == "t" && d.note is .None && d.scale == 1 && d.visible
+}
+
+priv fn why(data: [u8]) -> str {
+    try {
+        let _ = sera_cbor.decode<Point>(data)?
+        "ok"
+    } catch {
+        sera.Bad { expected, .. } => expected.clone(),
+        cbor.Error { .. } => "cbor",
+    }
+}
+
+test "bad input fails and says why" {
+    assert why(b"\xa2\x61x\x01\x61y\x02") == "ok"
+    assert why(b"\xa1\x61x\x01") == "a field `y`"
+    assert why(b"\xa2\x61x\x01\x61x\x02") == "`x` only once"
+    assert why(b"\xa2\x61x\x01\x61y\x1a\xff\xff\xff\xff") == "a signed integer in range"
+    assert why(b"\xa2\x61x\x01\x61y") == "cbor"
+    assert why(b"\xbb\xff\xff\xff\xff\xff\xff\xff\xff") == "cbor"
+    let shape: Option<Shape> = try sera_cbor.decode<Shape>(b"\x66Square")
+    assert shape is .None
+    let bare: Option<Shape> = try sera_cbor.decode<Shape>(b"\x66Circle")
+    assert bare is .None
+}
+
+test "nesting past the limit fails instead of overflowing the stack" {
+    let deep: Vec<u8> = []
+    for _ in 0..5000 { deep.push(0x81) }
+    deep.push(0x80)
+    let t: Option<Tree> = try sera_cbor.decode<Tree>(deep)
+    assert t is .None
+    let nested: Vec<u8> = []
+    for _ in 0..5000 { nested.push_bytes(b"\xa2\x65value\x01\x68children\x81") }
+    nested.push_bytes(b"\xa2\x65value\x01\x68children\x80")
+    let n: Option<Tree> = try sera_cbor.decode<Tree>(nested)
+    assert n is .None
+}

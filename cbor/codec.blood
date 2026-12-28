@@ -1,0 +1,64 @@
+/// Any `sera.Model` type as CBOR (RFC 8949), definite lengths only.
+namespace sera_cbor
+
+pub fn encode<T: sera.Model>(x: T) -> Vec<u8> {
+    let tape = sera.to_tape(x)
+    let e = cbor.Encoder.new()
+    let tokens = tape.view_of()
+    for i in 0..tokens.len() {
+        match tokens[i] {
+            .Nil => e.null(),
+            .Bool(v) => e.bool(v),
+            .Uint(v) => e.u64(v),
+            .Int(v) => e.i64(v),
+            .F32(v) => e.f32(v),
+            .F64(v) => e.f64(v),
+            .Text(v) => e.text(v),
+            .Bytes(v) => e.bytes(v.view_of()),
+            .Seq(n) => e.array(n),
+            .Map(n) => e.map(n),
+        }
+    }
+    cbor.Encoder.finish(move e)
+}
+
+pub fn decode<T: sera.Model>(data: [u8]) -> T fails { cbor.Error, sera.Bad } {
+    let d = cbor.Decoder.new(data, cbor.Options { allow_indefinite: false })?
+    let tape = sera.Tape.new()
+    let pending: u64 = 1
+    while pending > 0 {
+        pending -= 1
+        let kind = d.peek_kind(data)?
+        match kind {
+            .Null => { d.null(data)?; tape.put_nil() },
+            .Bool => tape.put_bool(d.bool(data)?),
+            .Unsigned => tape.put_u64(d.u64(data)?),
+            .Negative => tape.put_i64(d.i64(data)?),
+            .Float32 => tape.put_f32(d.f64(data)?.to_f32()),
+            .Float16 | .Float64 => tape.put_f64(d.f64(data)?),
+            .Text => { let s = d.text(data)?; tape.move_text(move s) },
+            .Bytes => { let b = d.bytes(data)?; tape.move_bytes(move b) },
+            .Array => {
+                let n = checked_len(d.array(data)?, d.at(), d.remaining())?
+                tape.put_seq(n)
+                pending += n
+            },
+            .Map => {
+                let n = checked_len(d.map(data)?, d.at(), d.remaining())?
+                tape.put_map(n)
+                pending += 2 * n
+            },
+            _ => fail cbor.Error { at: d.at(), fault: .UnexpectedType { expected: .Map, got: kind } },
+        }
+    }
+    d.expect_end()?
+    sera.from_tape<T>(move tape)?
+}
+
+/// Each item takes at least one byte, so a longer length is a lie. This also keeps the
+/// arithmetic on `pending` from overflowing.
+priv fn checked_len(len: Option<u64>, at: u64, remaining: u64) -> u64 fails { cbor.Error } {
+    let .Some(n) = len else { fail cbor.Error { at, fault: .IndefiniteNotAllowed } }
+    if n > remaining { fail cbor.Error { at, fault: .UnexpectedEof } }
+    n
+}

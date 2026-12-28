@@ -1,0 +1,67 @@
+/// What derived code calls. Not meant to be called by hand.
+namespace sera.internal
+
+pub fn map(mut out: sera.Tape, len: u64) { out.put_map(len) }
+pub fn name(mut out: sera.Tape, v: str) { out.put_text(v) }
+pub fn blob(mut out: sera.Tape, v: Vec<u8>) { out.put_bytes(v.view_of()) }
+
+pub fn enter(mut c: sera.Cursor) fails { sera.Bad } { c.enter()? }
+pub fn leave(mut c: sera.Cursor) { c.leave() }
+pub fn open_map(mut c: sera.Cursor) -> u64 fails { sera.Bad } { c.take_map()? }
+pub fn key(mut c: sera.Cursor) -> str fails { sera.Bad } { c.take_text()? }
+pub fn same(a: str, b: str) -> bool { a == b }
+pub fn skip(mut c: sera.Cursor) fails { sera.Bad } { c.skip()? }
+
+/// A failure that names the field or variant it's about.
+@cold
+pub fn missing(c: sera.Cursor, what: str) -> sera.Bad { sera.Bad { at: c.pos(), expected: what.clone() } }
+
+pub fn fill<T: sera.Model>(mut c: sera.Cursor, mut slot: Option<T>, field: str) fails { sera.Bad } {
+    if slot.is_some() { fail missing(c, "`${field}` only once") }
+    slot = .Some(sera.Model.take<T>(mut c)?)
+}
+
+pub fn fill_blob(mut c: sera.Cursor, mut slot: Option<Vec<u8>>, field: str) fails { sera.Bad } {
+    if slot.is_some() { fail missing(c, "`${field}` only once") }
+    slot = .Some(c.take_bytes()?)
+}
+
+pub fn finish<T: sera.Model>(c: sera.Cursor, move slot: Option<T>, field: str) -> T fails { sera.Bad } {
+    match move slot {
+        .Some(v) => v,
+        .None => try { sera.Model.absent<T>(c.pos())? } catch {
+            sera.Bad { .. } => fail missing(c, "a field `${field}`"),
+        },
+    }
+}
+
+pub fn finish_blob(c: sera.Cursor, move slot: Option<Vec<u8>>, field: str) -> Vec<u8> fails { sera.Bad } {
+    match move slot {
+        .Some(v) => v,
+        .None => fail missing(c, "a field `${field}`"),
+    }
+}
+
+pub fn finish_or<T>(move slot: Option<T>, move fallback: T) -> T {
+    match move slot {
+        .Some(v) => v,
+        .None => fallback,
+    }
+}
+
+/// Whether the next value is a variant's name alone.
+pub fn is_bare(c: sera.Cursor) -> bool { c.at_text() }
+
+/// The variant's name, from `"Name"` or from the start of `{"Name": ..}`.
+pub fn open_variant(mut c: sera.Cursor) -> str fails { sera.Bad } {
+    if !c.at_text() && c.take_map()? != 1 { fail missing(c, "a map with one variant") }
+    c.take_text()?
+}
+
+pub fn expect_shape(c: sera.Cursor, bare: bool, want: bool, variant: str) fails { sera.Bad } {
+    if bare != want {
+        fail missing(c, if want { "`${variant}` without fields" } else { "`${variant}` with its fields" })
+    }
+}
+
+pub fn no_variant(c: sera.Cursor) -> sera.Bad { missing(c, "a known variant") }

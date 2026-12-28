@@ -1,0 +1,53 @@
+/// Any `sera.Model` type as MessagePack.
+namespace sera_msgpack
+
+pub fn encode<T: sera.Model>(x: T) -> Vec<u8> fails { msgpack.Error } {
+    let tape = sera.to_tape(x)
+    let w = msgpack.Writer.new()
+    let tokens = tape.view_of()
+    for i in 0..tokens.len() {
+        match tokens[i] {
+            .Nil => w.write_nil(),
+            .Bool(v) => w.write_bool(v),
+            .Uint(v) => w.write_uint64(v),
+            .Int(v) => w.write_int64(v),
+            .F32(v) => w.write_f32(v),
+            .F64(v) => w.write_f64(v),
+            .Text(v) => w.write_str(v)?,
+            .Bytes(v) => w.write_bin(v.view_of())?,
+            .Seq(n) => w.write_array_len(wire_len(n)?),
+            .Map(n) => w.write_map_len(wire_len(n)?),
+        }
+    }
+    msgpack.Writer.finish(move w)
+}
+
+pub fn decode<T: sera.Model>(data: [u8]) -> T fails { msgpack.Error, sera.Bad } {
+    let r = msgpack.Reader.new(data)?
+    let tape = sera.Tape.new()
+    let pending: u64 = 1
+    while pending > 0 {
+        pending -= 1
+        match r.peek_kind()? {
+            .Nil => { r.read_nil()?; tape.put_nil() },
+            .Bool => tape.put_bool(r.read_bool()?),
+            .Uint => tape.put_u64(r.read_uint64()?),
+            .Int => tape.put_i64(r.read_int64()?),
+            .F32 => tape.put_f32(r.read_f32()?),
+            .F64 => tape.put_f64(r.read_f64()?),
+            .Str => { let s = r.read_str()?; tape.move_text(move s) },
+            .Bin => { let b = r.read_bin_owned()?; tape.move_bytes(move b) },
+            .Array => { let n = r.read_array_len()?.to_u64(); tape.put_seq(n); pending += n },
+            .Map => { let n = r.read_map_len()?.to_u64(); tape.put_map(n); pending += 2 * n },
+            // Extension types have no place in the shared model yet.
+            .Ext | .Timestamp => fail msgpack.Error { at: r.pos(), fault: .InvalidFormat { byte: r.peek_byte()? } },
+        }
+    }
+    r.expect_end()?
+    sera.from_tape<T>(move tape)?
+}
+
+priv fn wire_len(n: u64) -> u32 fails { msgpack.Error } {
+    if n > msgpack.MAX_WIRE_LEN { fail msgpack.Error { at: 0, fault: .LengthOverflow { len: n } } }
+    n.to_u32()
+}
