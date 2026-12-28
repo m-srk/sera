@@ -29,8 +29,12 @@ pub fn encode<T: sera.Model>(x: T) -> str fails { sera.Bad } {
             if starts_item && !frame.first { out.push_byte(',') }
             open[depth - 1].first = false
             if frame.at_key {
-                let .Text(key) = tokens[i] else { fail sera.Bad { at: i, expected: "a text key" } }
-                std.json.push_str(mut out, key)
+                match tokens[i] {
+                    .Text(key) => std.json.push_str(mut out, key),
+                    .Uint(v) => { out.push_byte('"'); out.push_u64(v); out.push_byte('"') },
+                    .Int(v) => { out.push_byte('"'); out.push_i64(v); out.push_byte('"') },
+                    _ => fail sera.Bad { at: i, expected: "a text or integer key" },
+                }
                 out.push_byte(':')
                 open[depth - 1].at_key = false
                 continue

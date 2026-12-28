@@ -32,6 +32,17 @@ pub struct Anything {
     @sera.Model(bytes) pub raw: Vec<u8>
 }
 
+/// Types that `std.Json` doesn't have.
+@derive(sera.Model, std.Draw)
+pub struct Collections {
+    pub ids: Map<u64, str>
+    pub offsets: Map<i16, Vec<bool>>
+    pub seen: Set<str>
+    pub pair: (i64, str)
+    pub triple: (bool, Option<str>, u8)
+    pub fixed: [i32; 4]
+}
+
 /// Equal, down to the sign of a zero. All NaNs count as the same: formats don't keep their
 /// payload bits.
 priv fn same(a: Anything, b: Anything) -> bool {
@@ -69,6 +80,19 @@ test "property: anything survives TOML" (_seed: u64, mut t: std.Tape) {
 test "property: anything survives YAML" (_seed: u64, mut t: std.Tape) {
     let x: Anything = t.draw()
     assert same(x, sera_yaml.decode<Anything>(sera_yaml.encode(x)?)?)
+}
+
+test "property: collections survive every format" (_seed: u64, mut t: std.Tape) {
+    let x: Collections = t.draw()
+    let c = sera_cbor.encode(x)
+    assert std.bytes.eq(c, sera_cbor.encode(sera_cbor.decode<Collections>(c)?))
+    assert std.bytes.eq(c, sera_cbor.encode(sera_msgpack.decode<Collections>(sera_msgpack.encode(x)?)?))
+    assert std.bytes.eq(c, sera_cbor.encode(sera_json.decode<Collections>(sera_json.encode(x)?)?))
+    assert std.bytes.eq(c, sera_cbor.encode(sera_yaml.decode<Collections>(sera_yaml.encode(x)?)?))
+    // TOML has no null.
+    if x.triple.1.is_some() {
+        assert std.bytes.eq(c, sera_cbor.encode(sera_toml.decode<Collections>(sera_toml.encode(x)?)?))
+    }
 }
 
 /// Changes, drops or repeats a few bytes.

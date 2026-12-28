@@ -110,10 +110,10 @@ test "bad JSON fails and says why" {
     assert d is .None
 }
 
-/// Puts a map key that isn't text.
+/// Puts a map key that is neither text nor a number.
 pub struct Wrong {}
 impl sera.Model for Wrong {
-    fn put(_x: Self, mut out: sera.Tape) { out.put_map(1); out.put_u64(1); out.put_u64(2) }
+    fn put(_x: Self, mut out: sera.Tape) { out.put_map(1); out.put_bool(true); out.put_u64(2) }
     fn take(mut c: sera.Cursor) -> Wrong fails { sera.Bad } { c.skip()?; Wrong {} }
     fn absent(at: u64) -> Wrong fails { sera.Bad } { fail sera.Bad { at, expected: "a value" } }
 }

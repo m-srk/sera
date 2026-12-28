@@ -62,8 +62,12 @@ priv fn put_node(mut out: std.bytes.Bytes, tokens: [sera.Token], mut at: u64, in
             for i in 0..n {
                 if i > 0 { pad(mut out, indent) }
                 if at >= tokens.len() { fail sera.Bad { at, expected: "a text key" } }
-                let .Text(key) = tokens[at] else { fail sera.Bad { at, expected: "a text key" } }
-                put_text(mut out, key)
+                match tokens[at] {
+                    .Text(key) => put_text(mut out, key),
+                    .Uint(v) => out.push_u64(v),
+                    .Int(v) => out.push_i64(v),
+                    _ => fail sera.Bad { at, expected: "a text or integer key" },
+                }
                 at += 1
                 out.push_byte(':')
                 if is_block(tokens, at) {

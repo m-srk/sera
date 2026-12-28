@@ -43,7 +43,8 @@ The other formats work the same way. `main` can change at any time. The latest r
 
 ## What the derive covers
 
-- **Types:** structs and enums made of integers, floats, `bool`, `str`, `Vec`, `Option`, `Box`, `Map<str, T>` and other types that derive `sera.Model`, including types that contain themselves and generic ones such as `Page<T>`.
+- **Types:** structs and enums made of integers, floats, `bool`, `str`, `Option`, `Box`, the collections below and other types that derive `sera.Model`, including types that contain themselves and generic ones such as `Page<T>`.
+- **Collections:** `Vec`, `Set`, `BTreeSet`, `Map`, `OrderedMap` and `BTreeMap`, tuples of 2 to 8 items, and arrays of 1 to 16, 20, 24 or 32 items. Map keys are text or integers. For another key type, implement `sera.Key`.
 - **Reading:** fields can come in any order, and unknown ones are skipped. A missing `Option` is `.None`, and a missing field with a default gets that default. A repeated field fails.
 - **Enums:** a variant without fields is its name. One with fields is a one-entry map from its name. `tag` changes that.
 
@@ -104,13 +105,14 @@ let order = try { sera_json.decode<Order>(text)? } catch {
 ## Limits
 
 - `bytes` fields are lists of numbers in JSON, TOML and YAML. Only MessagePack and CBOR have a binary type here.
-- No tuples, fixed-size arrays, sets, maps with keys that aren't text, refined types, MessagePack timestamps or CBOR tags.
+- No refined types, MessagePack timestamps or CBOR tags.
 - In an enum variant, a default has to be a plain literal.
 
 ## Format notes
 
 - **JSON:** `sera_json` writes the same JSON as `@derive(std.Json)` for the types in the tests, and each can read the other's. It ignores `@std.Json(..)` options. If JSON is all you need, `std.Json` is the simpler choice.
 - **TOML:** the value must be a struct or a map. TOML has no null, so a field that is `.None` is left out. Dates are read as text.
+- **Integer keys** are numbers in MessagePack, CBOR and YAML, and text in JSON and TOML.
 - **YAML:** aliases are expanded, up to a limit. A repeated key or a second document fails.
 
 ## Speed

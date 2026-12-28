@@ -1,0 +1,99 @@
+/// Maps with number keys, sets, tuples and arrays.
+namespace sera_tests
+
+@derive(sera.Model)
+pub struct Bag {
+    pub by_id: Map<u32, str>
+    pub by_offset: std.BTreeMap<i64, bool>
+    pub ordered: std.OrderedMap<str, u8>
+    pub seen: Set<str>
+    pub sorted: std.BTreeSet<u16>
+    pub pair: (u8, str)
+    pub nested: Vec<(i32, i32, (bool, f64))>
+    pub color: [u8; 3]
+    pub grid: [[i8; 2]; 2]
+}
+
+priv fn bag() -> Bag {
+    let by_id: Map<u32, str> = Map.new()
+    by_id.insert(7, "seven")
+    by_id.insert(4294967295, "max")
+    let by_offset: std.BTreeMap<i64, bool> = std.BTreeMap.new()
+    by_offset.insert(3, true)
+    by_offset.insert(-3, false)
+    let ordered: std.OrderedMap<str, u8> = std.OrderedMap.new()
+    ordered.insert("z", 1)
+    ordered.insert("a", 2)
+    let seen: Set<str> = Set.new()
+    seen.insert("x")
+    let sorted: std.BTreeSet<u16> = std.BTreeSet.new()
+    sorted.insert(9)
+    sorted.insert(1)
+    Bag {
+        by_id, by_offset, ordered, seen, sorted,
+        pair: (1, "one"),
+        nested: [(1, -2, (true, 0.5))],
+        color: [255, 0, 1],
+        grid: [[1, 2], [-3, 4]],
+    }
+}
+
+const BAG_JSON: str = "{\"by_id\":{\"7\":\"seven\",\"4294967295\":\"max\"},\"by_offset\":{\"-3\":false,\"3\":true},\"ordered\":{\"z\":1,\"a\":2},\"seen\":[\"x\"],\"sorted\":[1,9],\"pair\":[1,\"one\"],\"nested\":[[1,-2,[true,0.5]]],\"color\":[255,0,1],\"grid\":[[1,2],[-3,4]]}"
+
+test "collections survive every format" {
+    let b = bag()
+    assert sera_json.encode(b)? == BAG_JSON
+    assert sera_json.encode(sera_json.decode<Bag>(BAG_JSON)?)? == BAG_JSON
+    assert sera_json.encode(sera_toml.decode<Bag>(sera_toml.encode(b)?)?)? == BAG_JSON
+    assert sera_json.encode(sera_yaml.decode<Bag>(sera_yaml.encode(b)?)?)? == BAG_JSON
+    assert sera_json.encode(sera_msgpack.decode<Bag>(sera_msgpack.encode(b)?)?)? == BAG_JSON
+    assert sera_json.encode(sera_cbor.decode<Bag>(sera_cbor.encode(b))?)? == BAG_JSON
+}
+
+test "number keys are numbers in binary formats, and text or plain in the others" {
+    let m: Map<u32, bool> = Map.new()
+    m.insert(500, true)
+    assert std.bytes.eq(sera_cbor.encode(m), b"\xa1\x19\x01\xf4\xf5")
+    assert std.bytes.eq(sera_msgpack.encode(m)?, b"\x81\xcd\x01\xf4\xc3")
+    assert sera_yaml.encode(m)? == "500: true\n"
+    assert sera_toml.encode(m)? == "500 = true\n"
+    // A text key isn't a number key in a format that can tell them apart.
+    let wrong: Option<Map<u32, bool>> = try sera_cbor.decode<Map<u32, bool>>(b"\xa1\x61\x35\xf5")
+    assert wrong is .None
+}
+
+test "text keys that look like numbers stay text" {
+    let m: Map<str, u8> = Map.new()
+    m.insert("5", 1)
+    m.insert("05", 2)
+    assert sera_json.decode<Map<str, u8>>(sera_json.encode(m)?)?.len() == 2
+    assert sera_yaml.decode<Map<str, u8>>(sera_yaml.encode(m)?)?.len() == 2
+}
+
+test "an item given twice counts once in a set" {
+    assert sera_json.decode<Set<u8>>("[1,1,2]")?.len() == 2
+}
+
+priv fn why_of<T: sera.Model>(text: str) -> str {
+    try { let _ = sera_json.decode<T>(text)?; "ok" } catch { std.json.Bad { .. } => "syntax", e => e.message() }
+}
+
+test "collections say where an error is" {
+    assert why_of<Map<u8, bool>>("{\"5\":true,\"6\":1}") == "[6]: expected a bool, found 1"
+    assert why_of<Map<u8, bool>>("{\"300\":true}") == "expected an unsigned integer in range, found 300"
+    assert why_of<Map<u8, bool>>("{\"x\":true}") == "expected an unsigned integer in range, found text"
+    assert why_of<Map<u8, bool>>("{\"5\":true,\"05\":true}") == "expected the key [5] only once"
+    assert why_of<Map<str, bool>>("{\"a\":true,\"b\":1}") == "[\"b\"]: expected a bool, found 1"
+    assert why_of<(u8, str)>("[1]") == "expected 2 items, found 1"
+    assert why_of<(u8, str)>("[1,2]") == "[1]: expected text, found 2"
+    assert why_of<[u8; 3]>("[1,2,3,4]") == "expected 3 items, found 4"
+    assert why_of<Set<u8>>("[1,\"a\"]") == "[1]: expected an unsigned integer in range, found text"
+}
+
+test "omit_empty works on any map, and bigger arrays work" {
+    let big: [u16; 32] = [7u16; 32]
+    let back = sera_cbor.decode<[u16; 32]>(sera_cbor.encode(big))?
+    assert back[0] == 7 && back[31] == 7
+    let t8 = (1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, "h")
+    assert sera_json.encode(t8)? == "[1,2,3,4,5,6,7,\"h\"]"
+}

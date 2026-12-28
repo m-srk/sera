@@ -52,8 +52,12 @@ priv fn build(tokens: [sera.Token], mut at: u64) -> toml.Value fails { sera.Bad 
             let entries: Vec<toml.Entry> = []
             for _ in 0..n {
                 if at >= tokens.len() { fail sera.Bad { at, expected: "a text key" } }
-                let .Text(k) = tokens[at] else { fail sera.Bad { at, expected: "a text key" } }
-                let key = k.clone()
+                let key = match tokens[at] {
+                    .Text(k) => k.clone(),
+                    .Uint(v) => "$v",
+                    .Int(v) => "$v",
+                    _ => fail sera.Bad { at, expected: "a text or integer key" },
+                }
                 at += 1
                 if at < tokens.len() && tokens[at] is .Nil { at += 1; continue }
                 let value = try { build(tokens, mut at)? } catch { e => fail e.within(key) }

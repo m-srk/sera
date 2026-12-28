@@ -152,30 +152,3 @@ impl<T: Model + std.Clone> Model for std.Box<T> {
     fn take(mut c: Cursor) -> std.Box<T> fails { Bad } { std.Box.new(Model.take<T>(mut c)?) }
     fn absent(at: u64) -> std.Box<T> fails { Bad } { fail Bad { at, expected: "a required field" } }
 }
-
-/// A map with text keys. A key given twice fails.
-impl<T: Model> Model for std.Map<str, T> {
-    fn put(x: Self, mut out: Tape) {
-        out.put_map(x.len())
-        let keys = x.keys_view()
-        let values = x.values_view()
-        for i in 0..keys.len() {
-            out.put_text(keys[i])
-            Model.put(values[i], mut out)
-        }
-    }
-    fn take(mut c: Cursor) -> std.Map<str, T> fails { Bad } {
-        c.enter()?
-        defer c.leave()
-        let n = c.take_map()?
-        let out: std.Map<str, T> = std.Map.new<str, T>()
-        for _ in 0..n {
-            let key = c.take_text()?
-            if out.contains(key) { fail Bad { at: c.at, expected: "the key `$key` only once" } }
-            let value: T = try { Model.take<T>(mut c)? } catch { e => fail e.within("[\"$key\"]") }
-            out.insert(move key, move value)
-        }
-        out
-    }
-    fn absent(at: u64) -> std.Map<str, T> fails { Bad } { fail Bad { at, expected: "a required field" } }
-}

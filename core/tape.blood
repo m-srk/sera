@@ -267,3 +267,17 @@ pub fn Cursor.find_text(c: Cursor, key: str) -> str fails { Bad } {
     let .Some(text) = found else { fail Bad { at: c.at, expected: "a field `$key`" } }
     text
 }
+
+/// On a loose tape, turns text that comes next into the number it spells, if it spells one. JSON,
+/// TOML and YAML only have text for keys.
+pub fn Cursor.key_to_number(mut c: Cursor) {
+    if !c.loose || c.at >= c.tokens.len() { return }
+    let number: Option<Token> = if c.tokens[c.at] is .Text(v) { spelled(v) } else { .None }
+    if number is .Some(n) { c.tokens[c.at] = n.clone() }
+}
+
+priv fn spelled(text: str) -> Option<Token> {
+    if (try std.num.parse_u64(text)).ok() is .Some(v) { return .Some(.Uint(v)) }
+    if (try std.num.parse_i64(text)).ok() is .Some(v) { return .Some(.Int(v)) }
+    .None
+}
