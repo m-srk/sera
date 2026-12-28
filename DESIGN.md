@@ -43,4 +43,4 @@ JSON can't tell binary data from a list of numbers, or `1` from `1.0`. Its reade
 ## Next
 
 1. Benchmark against direct `msgpack` and `cbor` calls.
-2. Generic types.
+2. Say where in the data an error is.

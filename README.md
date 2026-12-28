@@ -36,7 +36,7 @@ Dep { name: "sera_msgpack", source: .Git { url: "https://github.com/m-srk/sera",
 
 ## What the derive covers
 
-- **Types:** structs and enums made of integers, floats, `bool`, `str`, `Vec`, `Option`, `Box`, `Map<str, T>` and other types that derive `sera.Model`, including types that contain themselves.
+- **Types:** structs and enums made of integers, floats, `bool`, `str`, `Vec`, `Option`, `Box`, `Map<str, T>` and other types that derive `sera.Model`, including types that contain themselves and, after v0.1.0, generic ones such as `Page<T>`.
 - **Options:** `rename` on fields and variants. `bytes` on a `Vec<u8>` field makes it binary data instead of a list of numbers.
 - **Reading:** fields can come in any order, and unknown ones are skipped. A missing `Option` is `.None`, and a missing field with a literal default gets that default. A repeated field fails.
 - **Enums:** a variant without fields is its name. One with fields is a one-entry map from its name.
@@ -44,7 +44,7 @@ Dep { name: "sera_msgpack", source: .Git { url: "https://github.com/m-srk/sera",
 ## Limits
 
 - JSON has no binary type, so `bytes` fields are lists of numbers there, as in `std.Json`.
-- No generic types, refined types, MessagePack timestamps or CBOR tags.
+- No refined types, MessagePack timestamps or CBOR tags.
 - Values pass through an in-memory list of tokens, so this will be slower than code written for one format. It hasn't been benchmarked. [DESIGN.md](DESIGN.md) explains why it works this way.
 
 ## JSON

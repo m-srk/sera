@@ -135,7 +135,6 @@ priv fn take_record(mut b: std.meta.Builder, s: std.meta.Schema, slots: Vec<Slot
 
 priv fn model_impl(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Refused } {
     std.meta.check_target_non_linear(s)?
-    std.meta.check_target_non_generic(s, "sera.Model")?
     if std.meta.def_attrs(s, s.target).len() != 0 { fail refuse("", "`@sera.Model(..)` goes on fields and variants, not on the type") }
     let enter = std.meta.declared_use(s, "sera.internal.enter")?
     let leave = std.meta.declared_use(s, "sera.internal.leave")?

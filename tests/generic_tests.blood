@@ -1,0 +1,72 @@
+/// Types with type parameters.
+namespace sera_tests
+
+@derive(sera.Model, std.Json)
+pub struct Page<T> { pub items: Vec<T>, pub next: Option<T>, pub total: u64 = 0 }
+
+@derive(sera.Model, std.Json)
+pub enum Outcome<T, E> { Good(T), Bad { why: E, code: i32 }, Unknown }
+
+@derive(sera.Model, std.Json)
+pub struct Item { pub name: str, pub page: Page<u8> }
+
+test "a generic struct works in every format" {
+    let p: Page<Item> = Page { items: [Item { name: "a", page: Page { items: [1], next: .Some(2), total: 9 } }], next: .None, total: 3 }
+    let text = std.json.encode(p)
+    assert sera_json.encode(p)? == text
+    let m = sera_msgpack.decode<Page<Item>>(sera_msgpack.encode(p)?)?
+    assert std.json.encode(m) == text
+    let c = sera_cbor.decode<Page<Item>>(sera_cbor.encode(p))?
+    assert std.json.encode(c) == text
+}
+
+test "a generic enum works in every format" {
+    let all: Vec<Outcome<Page<str>, str>> = [
+        .Good(Page { items: ["x"], next: .Some("y"), total: 1 }),
+        .Bad { why: "no", code: -4 },
+        .Unknown,
+    ]
+    let text = std.json.encode(all)
+    assert sera_json.encode(all)? == text
+    let m = sera_msgpack.decode<Vec<Outcome<Page<str>, str>>>(sera_msgpack.encode(all)?)?
+    assert std.json.encode(m) == text
+    let c = sera_cbor.decode<Vec<Outcome<Page<str>, str>>>(sera_cbor.encode(all))?
+    assert std.json.encode(c) == text
+}
+
+@derive(sera.Model)
+pub struct Node<T> { pub value: T, pub children: Vec<Node<T>> }
+
+/// `K` only tells ids apart. It holds no data, so it doesn't need `sera.Model`.
+@derive(sera.Model)
+pub struct Id<K> { pub raw: u64 }
+pub struct UserKind {}
+
+@derive(sera.Model)
+pub struct Tagged<T> { @sera.Model(bytes) pub blob: Vec<u8>, @sera.Model(rename: "v") pub value: T }
+
+@derive(sera.Model)
+pub enum Chain<T> { End, Link { value: T, rest: Vec<Chain<T>> } }
+
+test "a generic type can contain itself" {
+    let n: Node<str> = Node { value: "a", children: [Node { value: "b", children: [] }] }
+    let back = sera_cbor.decode<Node<str>>(sera_cbor.encode(n))?
+    assert back.value == "a" && back.children[0].value == "b"
+    let c: Chain<u8> = .Link { value: 1, rest: [.Link { value: 2, rest: [.End] }] }
+    assert sera_json.encode(c)? == "{\"Link\":{\"value\":1,\"rest\":[{\"Link\":{\"value\":2,\"rest\":[\"End\"]}}]}}"
+    assert sera_json.encode(sera_json.decode<Chain<u8>>(sera_json.encode(c)?)?)? == sera_json.encode(c)?
+}
+
+test "a type parameter that holds no data needs nothing" {
+    let id: Id<UserKind> = Id { raw: 7 }
+    assert sera_json.decode<Id<UserKind>>(sera_json.encode(id)?)?.raw == 7
+}
+
+test "options work inside generic types" {
+    let t: Tagged<Option<u8>> = Tagged { blob: [255u8], value: .None }
+    assert std.bytes.eq(sera_cbor.encode(t), b"\xa2\x64blob\x41\xff\x61v\xf6")
+    // `value` is missing. Its type here is an `Option`, so that's fine.
+    assert sera_cbor.decode<Tagged<Option<u8>>>(b"\xa1\x64blob\x41\xff")?.value is .None
+    let needed: Option<Tagged<u8>> = try sera_cbor.decode<Tagged<u8>>(b"\xa1\x64blob\x41\xff")
+    assert needed is .None
+}
