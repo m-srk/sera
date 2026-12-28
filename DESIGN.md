@@ -13,7 +13,7 @@ Sera puts a small concrete layer in the middle:
 - `sera.Model` is the trait a type implements. It only knows about tokens.
 - A format package only translates tokens to and from bytes. It never sees your type.
 
-**The cost:** every value goes through the tape, so writing takes about 2 to 5 times as long as code written for one format, and reading about 2 times. The README has the numbers. If Blood gains generic trait methods, the tape could go.
+**The cost:** every value goes through the tape, so writing takes about 2 to 5 times as long as code written for one format, and reading about 2 times. `bench` has the numbers. If Blood gains generic trait methods ([blood#1532](https://github.com/anomalyco/blood/issues/1532)), the tape could go.
 
 ## Token rules
 
@@ -28,7 +28,7 @@ Reading ignores unknown fields, fails on repeated ones, and treats a missing `Op
 
 ## Loose formats
 
-JSON can't tell binary data from a list of numbers, or `1` from `1.0`. Its reader uses `Tape.loose()`, which lets a type ask for binary data or a float and accept those. MessagePack and CBOR stay strict.
+JSON can't tell binary data from a list of numbers, or `1` from `1.0`. TOML and YAML have similar gaps. Their readers use `Tape.loose()`, which lets a type ask for binary data or a float and accept those. MessagePack and CBOR stay strict.
 
 ## The derive
 

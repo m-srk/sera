@@ -1,0 +1,177 @@
+/// TOML and YAML.
+namespace sera_tests
+
+@derive(sera.Model, std.Json)
+pub struct Server {
+    pub host: str
+    pub port: u16 = 8080
+    pub weight: f64
+    pub labels: Map<str, str>
+}
+
+@derive(sera.Model, std.Json)
+pub struct Config {
+    pub title: str
+    pub main: Server
+    pub note: Option<str>
+    pub servers: Vec<Server>
+    pub grid: Vec<Vec<i64>>
+    pub state: Status
+    pub states: Vec<Status>
+    pub small: f32
+    @sera.Model(bytes) pub raw: Vec<u8>
+    pub none: Vec<str>
+}
+
+priv fn server(host: str) -> Server {
+    let labels: Map<str, str> = Map.new()
+    labels.insert("a.b c", "x: y # z")
+    labels.insert("", "")
+    Server { host: host.clone(), port: 1, weight: 2.0, labels }
+}
+
+pub fn config() -> Config {
+    Config {
+        title: "tab\t \"quote\" \\ é 😀 \x01\x7f\nline",
+        main: server("no"),
+        note: .None,
+        servers: [server("1.5"), server("- a"), Server { host: "", port: 9, weight: -0.5, labels: Map.new() }],
+        grid: [[], [1, -2], [std.i64.MIN, std.i64.MAX]],
+        state: .Busy { task: "null", percent: 1e100 },
+        states: [.Idle, .Pair(3, "~")],
+        small: 0.1f32,
+        raw: [0u8, 255u8],
+        none: [],
+    }
+}
+
+test "TOML and YAML give back what was written" {
+    let c = config()
+    let want = std.json.encode(c)
+    assert std.json.encode(sera_toml.decode<Config>(sera_toml.encode(c)?)?) == want
+    assert std.json.encode(sera_yaml.decode<Config>(sera_yaml.encode(c)?)?) == want
+    let d = drawing()
+    // `big` is above TOML's integer limit.
+    let too_big: Option<str> = try sera_toml.encode(d)
+    assert too_big is .None
+    assert same_drawing(d, sera_yaml.decode<Drawing>(sera_yaml.encode(d)?)?)
+}
+
+@derive(sera.Model)
+pub struct App { pub name: str, pub debug: bool, pub log: Option<Log>, pub users: Vec<User> }
+@derive(sera.Model)
+pub struct Log { pub level: str, pub since: Option<str> }
+@derive(sera.Model)
+pub struct User { pub name: str, pub age: u8 }
+
+priv fn app() -> App {
+    App {
+        name: "demo",
+        debug: true,
+        log: .Some(Log { level: "info", since: .None }),
+        users: [User { name: "Ada", age: 36 }, User { name: "Alan T", age: 41 }],
+    }
+}
+
+test "TOML looks like a config file" {
+    assert sera_toml.encode(app())? == """
+        name = "demo"
+        debug = true
+
+        [log]
+        level = "info"
+
+        [[users]]
+        name = "Ada"
+        age = 36
+
+        [[users]]
+        name = "Alan T"
+        age = 41
+
+        """
+}
+
+test "YAML looks like a config file" {
+    assert sera_yaml.encode(app())? == """
+        name: demo
+        debug: true
+        log:
+          level: info
+          since: null
+        users:
+          - name: Ada
+            age: 36
+          - name: Alan T
+            age: 41
+
+        """
+}
+
+test "TOML written by hand" {
+    let a = sera_toml.decode<App>("""
+        name = 'x' # a comment
+        debug = false
+        users = [{ name = "a", age = 0x10 }]
+        [log]
+        level = "warn"
+        since = 2026-12-28
+        """)?
+    assert a.users[0].age == 16
+    let .Some(log) = a.log else { assert false; return }
+    assert log.since is .Some(s) && s == "2026-12-28"
+}
+
+test "YAML written by hand, with an alias" {
+    let a = sera_yaml.decode<App>("""
+        # a comment
+        name: "x"
+        debug: False
+        log:
+          level: >-
+            two
+            words
+        users: [&u {name: a, age: 0x10}, *u]
+        """)?
+    assert a.users[1].name == "a" && a.users[1].age == 16
+    let .Some(log) = a.log else { assert false; return }
+    assert log.level == "two words"
+}
+
+priv fn toml_why(text: str) -> str {
+    try { let _ = sera_toml.decode<App>(text)?; "ok" } catch { toml.Error { .. } => "syntax", e => e.message() }
+}
+
+priv fn yaml_why(text: str) -> str {
+    try { let _ = sera_yaml.decode<Vec<Point>>(text)?; "ok" } catch { yaml.Error { .. } => "syntax", e => e.message() }
+}
+
+test "bad TOML and YAML say why" {
+    assert toml_why("name = \"x\"\ndebug = 1\nusers = []") == "debug: expected a bool, found 1"
+    assert toml_why("name = \"x\"\ndebug = true\n[[users]]\nname = \"a\"\nage = 300") == "users[0].age: expected an unsigned integer in range, found 300"
+    assert toml_why("name = ") == "syntax"
+    assert toml_why("a = 1\na = 2") == "syntax"
+    assert yaml_why("- {x: 1, y: 2}") == "ok"
+    assert yaml_why("- &p {x: 1, y: 2}\n- *p") == "ok"
+    assert yaml_why("- x: 1") == "[0]: expected a field `y`"
+    assert yaml_why("- {x: 1, y: no}") == "[0].y: expected a signed integer in range, found text"
+    assert yaml_why("- {x: 1, x: 1, y: 2}") == "syntax"
+    assert yaml_why("- *nope") == "expected an alias to something defined earlier"
+    assert yaml_why("[]\n---\n[]") == "expected one YAML document"
+    assert yaml_why("") == "expected a sequence, found null"
+    let list: Option<str> = try sera_toml.encode(app().users)
+    assert list is .None
+}
+
+test "YAML aliases can't blow up or loop forever" {
+    let bomb = "a: &a [x,x,x,x,x,x,x,x,x,x]\n"
+    let names = ["a", "b", "c", "d", "e", "f", "g", "h", "i"]
+    for i in 1..names.len() {
+        let p = names[i - 1].clone()
+        bomb.push("${names[i]}: &${names[i]} [*$p,*$p,*$p,*$p,*$p,*$p,*$p,*$p,*$p,*$p]\n")
+    }
+    let b: Option<Tree> = try sera_yaml.decode<Tree>(bomb)
+    assert b is .None
+    let l: Option<Tree> = try sera_yaml.decode<Tree>("&a {value: 1, children: [*a]}")
+    assert l is .None
+}
