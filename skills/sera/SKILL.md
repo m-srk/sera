@@ -5,7 +5,7 @@ description: Read and write Blood types as JSON, TOML, YAML, MessagePack or CBOR
 
 # Sera
 
-Sera is for [Blood](https://github.com/anomalyco/blood) 0.0.26, the programming language by Anomaly. You put `@derive(sera.Model)` on a type, and each format package can then read and write it.
+Sera is for [Blood](https://github.com/anomalyco/blood) 0.0.27, the programming language by Anomaly. You put `@derive(sera.Model)` on a type, and each format package can then read and write it.
 
 ## When to use it
 

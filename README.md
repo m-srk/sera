@@ -8,10 +8,10 @@
 
 [![CI](https://github.com/m-srk/sera/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/m-srk/sera/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/m-srk/sera?color=b3261e)](https://github.com/m-srk/sera/releases/latest)
-[![Blood 0.0.26](https://img.shields.io/badge/Blood-0.0.26-b3261e)](https://github.com/anomalyco/blood)
+[![Blood 0.0.27](https://img.shields.io/badge/Blood-0.0.27-b3261e)](https://github.com/anomalyco/blood)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-[Quick start](#quick-start) · [Options](#options) · [Errors](#errors) · [Limits](#limits) · [Design](DESIGN.md) · [Planned](#planned)
+[Quick start](#quick-start) · [Options](#options) · [Errors](#errors) · [Limits](#limits) · [Design](DESIGN.md) · [Planned](#planned) · [Roadmap](ROADMAP.md)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/sera-dark.svg">
@@ -26,7 +26,7 @@
 - **Errors that say where.** `shapes[1].Circle.center.y: expected a signed integer in range, found null`
 - **The options you'd expect from Serde.** Rename, alias, default, skip, flatten, tagged enums and strict mode.
 - **Real binary data.** A `bytes` field is binary in MessagePack and CBOR, not a list of numbers.
-- **Tested on its promises.** [21 invariants](DESIGN.md#invariants), 19 of them checked on random data.
+- **Tested on its promises.** [24 invariants](DESIGN.md#invariants), 22 of them checked on random data.
 - **Open to new formats.** A format is a separate package that never needs to know your types.
 
 > [!WARNING]
@@ -34,7 +34,7 @@
 
 ## Quick start
 
-You need [Blood](https://github.com/anomalyco/blood) 0.0.26. In a new folder, save this as `package.blood`, with only the formats you want:
+You need [Blood](https://github.com/anomalyco/blood) 0.0.27. In a new folder, save this as `package.blood`, with only the formats you want:
 
 ```blood
 Package {
@@ -200,13 +200,14 @@ To name the error of another format, such as `toml.Error`, add its package to `d
 - `flatten` needs an enum to have `tag`, but the derive can't check that. Without it, reading can fail.
 - If a merged field has the same name as another one, only the first is written.
 - In an enum variant, a default has to be a plain literal.
+- A struct with hundreds of fields is slow to compile: about 3 seconds for 160 fields and 36 for 300. The time goes to Blood's ownership check.
 
 ## Format notes
 
 - **JSON:** `sera_json` writes the same JSON as `@derive(std.Json)` for the types in the tests, and each can read the other's. It ignores `@std.Json(..)` options. If JSON is all you need, `std.Json` is the simpler choice.
-- **TOML:** the value must be a struct or a map. TOML has no null, so a field that is `.None` is left out. Dates are read as text.
+- **TOML:** the value must be a struct or a map. TOML has no null, so a field that is `.None` is left out. Writing fails if that `.None` wouldn't be read back: in a field whose default is something else, or as a value in a map. Dates are read as text.
 - **Integer keys** are numbers in MessagePack, CBOR and YAML, and text in JSON and TOML.
-- **YAML:** aliases are expanded, up to a limit. A repeated key or a second document fails.
+- **YAML:** aliases are expanded, up to a limit. A repeated key or a second document fails. Text that some YAML reader would take for a number, a date or a bool is written in quotes. A plain integer too wide for 64 bits is read as a float.
 
 ## Speed
 
@@ -232,7 +233,7 @@ Bug reports, ideas and pull requests are welcome. For a bug, the type and the in
 
 ## Planned
 
-Nothing here has a date.
+Nothing here has a date. [ROADMAP.md](ROADMAP.md) has the longer list, with what can't be built until Blood changes.
 
 - **More types:** refined types, and dates and times, including MessagePack timestamps and CBOR tags.
 - **More enum layouts:** untagged, and with the tag and the content in two separate fields.

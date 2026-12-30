@@ -9,7 +9,7 @@ namespace sera
     sera.Bad, std.Option, std.Vec, std.Map,
     sera.internal.map, sera.internal.name, sera.internal.blob,
     sera.internal.w_map, sera.internal.w_name, sera.internal.w_blob, sera.internal.w_whole, sera.internal.w_tape, sera.internal.one_if,
-    sera.internal.has_value, sera.internal.has_text, sera.internal.has_items, sera.internal.has_entries,
+    sera.internal.gap, sera.internal.has_value, sera.internal.has_text, sera.internal.has_items, sera.internal.has_entries,
     sera.internal.enter, sera.internal.leave, sera.internal.open_map, sera.internal.key,
     sera.internal.same, sera.internal.is_name, sera.internal.skip, sera.internal.fill, sera.internal.fill_blob,
     sera.internal.once, sera.internal.within, sera.internal.keep,

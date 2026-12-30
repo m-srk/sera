@@ -1,0 +1,96 @@
+/// Types with many fields and variants. The code that reads them is a flat list of checks, so its
+/// size doesn't run into the compiler's limit on nesting. Before, a struct stopped at 167 fields
+/// and an enum at about 500 variants.
+namespace sera_tests
+
+@derive(sera.Model)
+pub struct Wide {
+    pub f0: u16 = 0, pub f1: u16 = 1, pub f2: u16 = 2, pub f3: u16 = 3, pub f4: u16 = 4, pub f5: u16 = 5, pub f6: u16 = 6, pub f7: u16 = 7
+    pub f8: u16 = 8, pub f9: u16 = 9, pub f10: u16 = 10, pub f11: u16 = 11, pub f12: u16 = 12, pub f13: u16 = 13, pub f14: u16 = 14, pub f15: u16 = 15
+    pub f16: u16 = 16, pub f17: u16 = 17, pub f18: u16 = 18, pub f19: u16 = 19, pub f20: u16 = 20, pub f21: u16 = 21, pub f22: u16 = 22, pub f23: u16 = 23
+    pub f24: u16 = 24, pub f25: u16 = 25, pub f26: u16 = 26, pub f27: u16 = 27, pub f28: u16 = 28, pub f29: u16 = 29, pub f30: u16 = 30, pub f31: u16 = 31
+    pub f32: u16 = 32, pub f33: u16 = 33, pub f34: u16 = 34, pub f35: u16 = 35, pub f36: u16 = 36, pub f37: u16 = 37, pub f38: u16 = 38, pub f39: u16 = 39
+    pub f40: u16 = 40, pub f41: u16 = 41, pub f42: u16 = 42, pub f43: u16 = 43, pub f44: u16 = 44, pub f45: u16 = 45, pub f46: u16 = 46, pub f47: u16 = 47
+    pub f48: u16 = 48, pub f49: u16 = 49, pub f50: u16 = 50, pub f51: u16 = 51, pub f52: u16 = 52, pub f53: u16 = 53, pub f54: u16 = 54, pub f55: u16 = 55
+    pub f56: u16 = 56, pub f57: u16 = 57, pub f58: u16 = 58, pub f59: u16 = 59, pub f60: u16 = 60, pub f61: u16 = 61, pub f62: u16 = 62, pub f63: u16 = 63
+    pub f64: u16 = 64, pub f65: u16 = 65, pub f66: u16 = 66, pub f67: u16 = 67, pub f68: u16 = 68, pub f69: u16 = 69, pub f70: u16 = 70, pub f71: u16 = 71
+    pub f72: u16 = 72, pub f73: u16 = 73, pub f74: u16 = 74, pub f75: u16 = 75, pub f76: u16 = 76, pub f77: u16 = 77, pub f78: u16 = 78, pub f79: u16 = 79
+    pub f80: u16 = 80, pub f81: u16 = 81, pub f82: u16 = 82, pub f83: u16 = 83, pub f84: u16 = 84, pub f85: u16 = 85, pub f86: u16 = 86, pub f87: u16 = 87
+    pub f88: u16 = 88, pub f89: u16 = 89, pub f90: u16 = 90, pub f91: u16 = 91, pub f92: u16 = 92, pub f93: u16 = 93, pub f94: u16 = 94, pub f95: u16 = 95
+    pub f96: u16 = 96, pub f97: u16 = 97, pub f98: u16 = 98, pub f99: u16 = 99, pub f100: u16 = 100, pub f101: u16 = 101, pub f102: u16 = 102, pub f103: u16 = 103
+    pub f104: u16 = 104, pub f105: u16 = 105, pub f106: u16 = 106, pub f107: u16 = 107, pub f108: u16 = 108, pub f109: u16 = 109, pub f110: u16 = 110, pub f111: u16 = 111
+    pub f112: u16 = 112, pub f113: u16 = 113, pub f114: u16 = 114, pub f115: u16 = 115, pub f116: u16 = 116, pub f117: u16 = 117, pub f118: u16 = 118, pub f119: u16 = 119
+    pub f120: u16 = 120, pub f121: u16 = 121, pub f122: u16 = 122, pub f123: u16 = 123, pub f124: u16 = 124, pub f125: u16 = 125, pub f126: u16 = 126, pub f127: u16 = 127
+    pub f128: u16 = 128, pub f129: u16 = 129, pub f130: u16 = 130, pub f131: u16 = 131, pub f132: u16 = 132, pub f133: u16 = 133, pub f134: u16 = 134, pub f135: u16 = 135
+    pub f136: u16 = 136, pub f137: u16 = 137, pub f138: u16 = 138, pub f139: u16 = 139, pub f140: u16 = 140, pub f141: u16 = 141, pub f142: u16 = 142, pub f143: u16 = 143
+    pub f144: u16 = 144, pub f145: u16 = 145, pub f146: u16 = 146, pub f147: u16 = 147, pub f148: u16 = 148, pub f149: u16 = 149, pub f150: u16 = 150, pub f151: u16 = 151
+    pub f152: u16 = 152, pub f153: u16 = 153, pub f154: u16 = 154, pub f155: u16 = 155, pub f156: u16 = 156, pub f157: u16 = 157, pub f158: u16 = 158, pub f159: u16 = 159
+    pub f160: u16 = 160, pub f161: u16 = 161, pub f162: u16 = 162, pub f163: u16 = 163, pub f164: u16 = 164, pub f165: u16 = 165, pub f166: u16 = 166, pub f167: u16 = 167
+    pub f168: u16 = 168, pub f169: u16 = 169
+}
+
+@derive(sera.Model, Eq)
+pub enum Many {
+    V0, V1, V2, V3, V4, V5, V6, V7, V8, V9, V10, V11, V12, V13, V14, V15
+    V16, V17, V18, V19, V20, V21, V22, V23, V24, V25, V26, V27, V28, V29, V30, V31
+    V32, V33, V34, V35, V36, V37, V38, V39, V40, V41, V42, V43, V44, V45, V46, V47
+    V48, V49, V50, V51, V52, V53, V54, V55, V56, V57, V58, V59, V60, V61, V62, V63
+    V64, V65, V66, V67, V68, V69, V70, V71, V72, V73, V74, V75, V76, V77, V78, V79
+    V80, V81, V82, V83, V84, V85, V86, V87, V88, V89, V90, V91, V92, V93, V94, V95
+    V96, V97, V98, V99, V100, V101, V102, V103, V104, V105, V106, V107, V108, V109, V110, V111
+    V112, V113, V114, V115, V116, V117, V118, V119, V120, V121, V122, V123, V124, V125, V126, V127
+    V128, V129, V130, V131, V132, V133, V134, V135, V136, V137, V138, V139, V140, V141, V142, V143
+    V144, V145, V146, V147, V148, V149, V150, V151, V152, V153, V154, V155, V156, V157, V158, V159
+    V160, V161, V162, V163, V164, V165, V166, V167, V168, V169, V170, V171, V172, V173, V174, V175
+    V176, V177, V178, V179, V180, V181, V182, V183, V184, V185, V186, V187, V188, V189, V190, V191
+    V192, V193, V194, V195, V196, V197, V198, V199, V200, V201, V202, V203, V204, V205, V206, V207
+    V208, V209, V210, V211, V212, V213, V214, V215, V216, V217, V218, V219, V220, V221, V222, V223
+    V224, V225, V226, V227, V228, V229, V230, V231, V232, V233, V234, V235, V236, V237, V238, V239
+    V240, V241, V242, V243, V244, V245, V246, V247, V248, V249, V250, V251, V252, V253, V254, V255
+    V256, V257, V258, V259, V260, V261, V262, V263, V264, V265, V266, V267, V268, V269, V270, V271
+    V272, V273, V274, V275, V276, V277, V278, V279, V280, V281, V282, V283, V284, V285, V286, V287
+    V288, V289, V290, V291, V292, V293, V294, V295, V296, V297, V298, V299, V300, V301, V302, V303
+    V304, V305, V306, V307, V308, V309, V310, V311, V312, V313, V314, V315, V316, V317, V318, V319
+    V320, V321, V322, V323, V324, V325, V326, V327, V328, V329, V330, V331, V332, V333, V334, V335
+    V336, V337, V338, V339, V340, V341, V342, V343, V344, V345, V346, V347, V348, V349, V350, V351
+    V352, V353, V354, V355, V356, V357, V358, V359, V360, V361, V362, V363, V364, V365, V366, V367
+    V368, V369, V370, V371, V372, V373, V374, V375, V376, V377, V378, V379, V380, V381, V382, V383
+    V384, V385, V386, V387, V388, V389, V390, V391, V392, V393, V394, V395, V396, V397, V398, V399
+    V400, V401, V402, V403, V404, V405, V406, V407, V408, V409, V410, V411, V412, V413, V414, V415
+    V416, V417, V418, V419, V420, V421, V422, V423, V424, V425, V426, V427, V428, V429, V430, V431
+    V432, V433, V434, V435, V436, V437, V438, V439, V440, V441, V442, V443, V444, V445, V446, V447
+    V448, V449, V450, V451, V452, V453, V454, V455, V456, V457, V458, V459, V460, V461, V462, V463
+    V464, V465, V466, V467, V468, V469, V470, V471, V472, V473, V474, V475, V476, V477, V478, V479
+    V480, V481, V482, V483, V484, V485, V486, V487, V488, V489, V490, V491, V492, V493, V494, V495
+    V496, V497, V498, V499, V500, V501, V502, V503, V504, V505, V506, V507, V508, V509, V510, V511
+    V512, V513, V514, V515, V516, V517, V518, V519
+}
+
+test "a struct with 170 fields works in every format" {
+    let x = Wide { f0: 1000, f85: 2000, f169: 3000 }
+    let j = sera_json.decode<Wide>(sera_json.encode(x)?)?
+    let m = sera_msgpack.decode<Wide>(sera_msgpack.encode(x)?)?
+    let c = sera_cbor.decode<Wide>(sera_cbor.encode(x))?
+    let t = sera_toml.decode<Wide>(sera_toml.encode(x)?)?
+    let y = sera_yaml.decode<Wide>(sera_yaml.encode(x)?)?
+    for back in [j, m, c, t, y] {
+        assert back.f0 == 1000 && back.f1 == 1 && back.f85 == 2000 && back.f168 == 168 && back.f169 == 3000
+    }
+}
+
+test "a struct with 170 fields takes them in any order, and says which one is wrong" {
+    let x = sera_json.decode<Wide>("{\"f169\":7,\"f0\":8,\"f85\":9}")?
+    assert x.f169 == 7 && x.f0 == 8 && x.f85 == 9 && x.f86 == 86
+    let why = try { let _ = sera_json.decode<Wide>("{\"f169\":-1}")?; "ok" } catch { std.json.Bad { .. } => "syntax", e => e.message() }
+    assert why == "f169: expected an unsigned integer in range, found -1"
+    let twice = try { let _ = sera_json.decode<Wide>("{\"f169\":1,\"f169\":1}")?; "ok" } catch { std.json.Bad { .. } => "syntax", e => e.message() }
+    assert twice != "ok"
+}
+
+test "an enum with 520 variants works" {
+    assert sera_json.encode(Many.V0)? == "\"V0\"" && sera_json.encode(Many.V519)? == "\"V519\""
+    assert sera_json.decode<Many>("\"V519\"")? == Many.V519
+    assert sera_cbor.decode<Many>(sera_cbor.encode(Many.V260))? == Many.V260
+    let none: Option<Many> = try sera_json.decode<Many>("\"V520\"")
+    assert none is .None
+}

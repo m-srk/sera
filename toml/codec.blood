@@ -3,15 +3,20 @@ namespace sera_toml
 
 /// A TOML document. The value must be a struct or a map, because a document is a table.
 ///
-/// - TOML has no null, so a field that is `.None` is left out. `.None` inside a list fails.
+/// - TOML has no null, so a field that is `.None` is left out. `.None` inside a list fails. So does
+///   a `.None` that wouldn't be read back as one: in a field whose default is something else, or
+///   as a value in a map.
 /// - TOML has no binary type, so binary data is a list of numbers.
 /// - Integers above `std.i64.MAX` fail: other TOML readers don't have to accept them.
 pub fn encode<T: sera.Model>(x: T) -> str fails { sera.Bad } {
     let tape = sera.to_tape(x)
     let tokens = tape.view_of()
     let at: u64 = 0
-    let root = build(tokens, mut at)?
+    let nils: u64 = 0
+    let root = build(tokens, mut at, mut nils)?
     if at != tokens.len() { fail sera.Bad { at, expected: "the end" } }
+    // Derived code counts the nulls that are safe to leave out. Any other one is checked.
+    if nils != tape.gaps() { check_nils<T>(root, nils)? }
     let .Table { entries } = root else { fail sera.Bad { at: 0, expected: "a struct or a map, because TOML is a table" } }
     let out = std.bytes.Bytes.new()
     let path: Vec<str> = []
@@ -19,8 +24,22 @@ pub fn encode<T: sera.Model>(x: T) -> str fails { sera.Bad } {
     try { out.to_str()? } catch { std.Malformed { .. } => fail sera.Bad { at: 0, expected: "valid text" } }
 }
 
-/// The value that starts at `at`, which moves past it.
-priv fn build(tokens: [sera.Token], mut at: u64) -> toml.Value fails { sera.Bad } {
+/// Leaving a `.None` out is only right if reading the document gives the `.None` back. A field
+/// with another default would get that default, and a map would lose the key. Reading what was
+/// built shows it: every `.None` that comes back is a null among the tokens again.
+priv fn check_nils<T: sera.Model>(root: toml.Value, nils: u64) fails { sera.Bad } {
+    let tape = sera.Tape.loose()
+    read(root, mut tape)
+    let again = sera.to_tape(sera.from_tape<T>(move tape)?)
+    let found: u64 = 0
+    for token in again.view_of() { if token is .Nil { found += 1 } }
+    if found != nils {
+        fail sera.Bad { at: 0, expected: "no `.None` that is read back as a default, or that drops out of a map" }
+    }
+}
+
+/// The value that starts at `at`, which moves past it. `nils` counts the nulls it left out.
+priv fn build(tokens: [sera.Token], mut at: u64, mut nils: u64) -> toml.Value fails { sera.Bad } {
     if at >= tokens.len() { fail sera.Bad { at, expected: "a value" } }
     let start = at
     at += 1
@@ -43,7 +62,7 @@ priv fn build(tokens: [sera.Token], mut at: u64) -> toml.Value fails { sera.Bad 
         .Seq(n) => {
             let items: Vec<toml.Value> = []
             for i in 0..n {
-                let item = try { build(tokens, mut at)? } catch { e => fail e.within("[$i]") }
+                let item = try { build(tokens, mut at, mut nils)? } catch { e => fail e.within("[$i]") }
                 items.push(move item)
             }
             .Array(items)
@@ -59,8 +78,8 @@ priv fn build(tokens: [sera.Token], mut at: u64) -> toml.Value fails { sera.Bad 
                     _ => fail sera.Bad { at, expected: "a text or integer key" },
                 }
                 at += 1
-                if at < tokens.len() && tokens[at] is .Nil { at += 1; continue }
-                let value = try { build(tokens, mut at)? } catch { e => fail e.within(key) }
+                if at < tokens.len() && tokens[at] is .Nil { at += 1; nils += 1; continue }
+                let value = try { build(tokens, mut at, mut nils)? } catch { e => fail e.within(key) }
                 entries.push(toml.Entry { key, value })
             }
             .Table(entries)

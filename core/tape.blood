@@ -60,6 +60,9 @@ pub const MAX_DEPTH: u64 = 128
 pub struct Tape {
     priv tokens: Vec<Token>
     priv loose: bool
+    /// How many of the nulls are in a field that's read as `.None` when it's missing. A format
+    /// without null can leave those out. See [[Tape.put_gap]].
+    priv gaps: u64 = 0
 }
 
 pub fn Tape.new() -> Tape { Tape { tokens: [], loose: false } }
@@ -77,9 +80,14 @@ pub fn Tape.loose_for_input(bytes: u64) -> Tape { Tape { tokens: Vec.with_capaci
 priv fn room_for(bytes: u64) -> u64 { if bytes / 4 > 4096 { 4096 } else { bytes / 4 } }
 pub fn Tape.view_of(t: Tape) -> [Token] { t.tokens.view_of() }
 /// Forgets every token and keeps the room they took.
-pub fn Tape.clear(mut t: Tape) { t.tokens.clear() }
+pub fn Tape.clear(mut t: Tape) { t.tokens.clear(); t.gaps = 0 }
 
 pub fn Tape.put_nil(mut t: Tape) { t.tokens.push(.Nil) }
+/// A null that stands for a missing field: reading gives the same value whether the field is null
+/// or left out. Derived code writes one for a `.None` in an `Option` field without a default.
+pub fn Tape.put_gap(mut t: Tape) { t.tokens.push(.Nil); t.gaps += 1 }
+/// How many nulls were written with [[Tape.put_gap]].
+pub fn Tape.gaps(t: Tape) -> u64 { t.gaps }
 pub fn Tape.put_bool(mut t: Tape, v: bool) { t.tokens.push(.Bool(v)) }
 pub fn Tape.put_u64(mut t: Tape, v: u64) { t.tokens.push(.Uint(v)) }
 pub fn Tape.put_i64(mut t: Tape, v: i64) {
@@ -108,7 +116,7 @@ pub struct Cursor {
 }
 
 pub fn Cursor.new(move tape: Tape) -> Cursor {
-    let Tape { tokens, loose } = move tape
+    let Tape { tokens, loose, .. } = move tape
     Cursor { tokens, loose, at: 0, depth: 0, collect_at: 0, rest: Tape.new() }
 }
 /// A failure at the next token, which it describes.
@@ -334,6 +342,8 @@ priv fn Tape.keys(t: Tape, head: u64) -> Set<str> {
 /// Moves the fields of the map in `from` into the open map at `head`. A name that's already there
 /// stays as it is. Something that isn't a map goes in under `name`.
 pub fn Tape.merge(mut t: Tape, head: u64, name: str, move from: Tape) {
+    // Too many if a field is dropped below, and then the count only makes a format check more.
+    t.gaps += from.gaps
     let tokens = from.tokens
     if tokens.len() == 0 { return }
     let .Map(n) = tokens[0] else {
