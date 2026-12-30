@@ -68,7 +68,16 @@ pub fn Tape.new() -> Tape { Tape { tokens: [], loose: false } }
 /// takes a sequence of numbers where the type wants binary data, and an integer where it wants a
 /// float.
 pub fn Tape.loose() -> Tape { Tape { tokens: [], loose: true } }
+
+/// A tape with room for the tokens that `bytes` of input usually hold, so that a reader's list
+/// grows less often. The room has a limit, so that a large input doesn't claim much at once.
+pub fn Tape.for_input(bytes: u64) -> Tape { Tape { tokens: Vec.with_capacity(room_for(bytes)), loose: false } }
+/// The same for a format that can't tell every kind of value apart: see [[Tape.loose]].
+pub fn Tape.loose_for_input(bytes: u64) -> Tape { Tape { tokens: Vec.with_capacity(room_for(bytes)), loose: true } }
+priv fn room_for(bytes: u64) -> u64 { if bytes / 4 > 4096 { 4096 } else { bytes / 4 } }
 pub fn Tape.view_of(t: Tape) -> [Token] { t.tokens.view_of() }
+/// Forgets every token and keeps the room they took.
+pub fn Tape.clear(mut t: Tape) { t.tokens.clear() }
 
 pub fn Tape.put_nil(mut t: Tape) { t.tokens.push(.Nil) }
 pub fn Tape.put_bool(mut t: Tape, v: bool) { t.tokens.push(.Bool(v)) }
@@ -184,6 +193,15 @@ pub fn Cursor.take_text(mut c: Cursor) -> str fails { Bad } {
         }
     }
     fail c.bad("text")
+}
+
+/// Consumes the text that comes next if it's `name`, and says whether it did. Derived code asks
+/// this for each field name it knows, so the name of a known field is compared where it is and
+/// never moved out of the tape.
+@inline(always)
+pub fn Cursor.take_name(mut c: Cursor, name: str) -> bool {
+    if c.at < c.tokens.len() && c.tokens[c.at] is .Text(v) && v == name { c.at += 1; return true }
+    false
 }
 
 pub fn Cursor.take_bytes(mut c: Cursor) -> Vec<u8> fails { Bad } {

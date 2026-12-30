@@ -7,10 +7,11 @@ namespace sera
 /// `@derive(sera.Model)` writes all three for a struct or an enum. See [[Attrs]] for its options.
 @deriver(sera.derive_model, attrs: sera.Attrs, uses: [
     sera.Bad, std.Option, std.Vec, std.Map,
-    sera.internal.map, sera.internal.name, sera.internal.blob, sera.internal.one_if,
+    sera.internal.map, sera.internal.name, sera.internal.blob,
+    sera.internal.w_map, sera.internal.w_name, sera.internal.w_blob, sera.internal.w_whole, sera.internal.w_tape, sera.internal.one_if,
     sera.internal.has_value, sera.internal.has_text, sera.internal.has_items, sera.internal.has_entries,
     sera.internal.enter, sera.internal.leave, sera.internal.open_map, sera.internal.key,
-    sera.internal.same, sera.internal.skip, sera.internal.fill, sera.internal.fill_blob,
+    sera.internal.same, sera.internal.is_name, sera.internal.skip, sera.internal.fill, sera.internal.fill_blob,
     sera.internal.once, sera.internal.within, sera.internal.keep,
     sera.internal.finish, sera.internal.finish_plain, sera.internal.finish_or,
     sera.internal.no_items, sera.internal.no_entries,
@@ -23,6 +24,10 @@ pub trait Model {
     fn put(x: Self, mut out: Tape);
     fn take(mut c: Cursor) -> Self from {} fails { Bad };
     fn absent(at: u64) -> Self from {} fails { Bad };
+    /// Writes the value straight to a format, in the order `put` gives its tokens. The derive
+    /// writes this as well. A hand-written type can leave it out: it's then written from its
+    /// tokens, which is slower and gives the same result.
+    fn write(x: Self, mut out: Writer) { write_from_tokens(x, mut out) }
 }
 
 /// The tokens of one value.
@@ -42,72 +47,84 @@ pub fn from_tape<T: Model>(move tape: Tape) -> T fails { Bad } {
 
 impl Model for bool {
     fn put(x: Self, mut out: Tape) { out.put_bool(x) }
+    fn write(x: Self, mut out: Writer) { out.bool(x) }
     fn take(mut c: Cursor) -> bool fails { Bad } { c.take_bool()? }
     fn absent(at: u64) -> bool fails { Bad } { fail Bad { at, expected: "a required field" } }
 }
 
 impl Model for str {
     fn put(x: Self, mut out: Tape) { out.put_text(x) }
+    fn write(x: Self, mut out: Writer) { out.text(x) }
     fn take(mut c: Cursor) -> str fails { Bad } { c.take_text()? }
     fn absent(at: u64) -> str fails { Bad } { fail Bad { at, expected: "a required field" } }
 }
 
 impl Model for u8 {
     fn put(x: Self, mut out: Tape) { out.put_u64(x.to_u64()) }
+    fn write(x: Self, mut out: Writer) { out.u64(x.to_u64()) }
     fn take(mut c: Cursor) -> u8 fails { Bad } { c.take_u64(std.u8.MAX.to_u64())?.to_u8() }
     fn absent(at: u64) -> u8 fails { Bad } { fail Bad { at, expected: "a required field" } }
 }
 
 impl Model for u16 {
     fn put(x: Self, mut out: Tape) { out.put_u64(x.to_u64()) }
+    fn write(x: Self, mut out: Writer) { out.u64(x.to_u64()) }
     fn take(mut c: Cursor) -> u16 fails { Bad } { c.take_u64(std.u16.MAX.to_u64())?.to_u16() }
     fn absent(at: u64) -> u16 fails { Bad } { fail Bad { at, expected: "a required field" } }
 }
 
 impl Model for u32 {
     fn put(x: Self, mut out: Tape) { out.put_u64(x.to_u64()) }
+    fn write(x: Self, mut out: Writer) { out.u64(x.to_u64()) }
     fn take(mut c: Cursor) -> u32 fails { Bad } { c.take_u64(std.u32.MAX.to_u64())?.to_u32() }
     fn absent(at: u64) -> u32 fails { Bad } { fail Bad { at, expected: "a required field" } }
 }
 
 impl Model for u64 {
     fn put(x: Self, mut out: Tape) { out.put_u64(x) }
+    fn write(x: Self, mut out: Writer) { out.u64(x) }
     fn take(mut c: Cursor) -> u64 fails { Bad } { c.take_u64(std.u64.MAX)? }
     fn absent(at: u64) -> u64 fails { Bad } { fail Bad { at, expected: "a required field" } }
 }
 
 impl Model for i8 {
     fn put(x: Self, mut out: Tape) { out.put_i64(x.to_i64()) }
+    fn write(x: Self, mut out: Writer) { out.i64(x.to_i64()) }
     fn take(mut c: Cursor) -> i8 fails { Bad } { c.take_i64(std.i8.MIN.to_i64(), std.i8.MAX.to_i64())?.to_i8() }
     fn absent(at: u64) -> i8 fails { Bad } { fail Bad { at, expected: "a required field" } }
 }
 
 impl Model for i16 {
     fn put(x: Self, mut out: Tape) { out.put_i64(x.to_i64()) }
+    fn write(x: Self, mut out: Writer) { out.i64(x.to_i64()) }
     fn take(mut c: Cursor) -> i16 fails { Bad } { c.take_i64(std.i16.MIN.to_i64(), std.i16.MAX.to_i64())?.to_i16() }
     fn absent(at: u64) -> i16 fails { Bad } { fail Bad { at, expected: "a required field" } }
 }
 
 impl Model for i32 {
     fn put(x: Self, mut out: Tape) { out.put_i64(x.to_i64()) }
+    fn write(x: Self, mut out: Writer) { out.i64(x.to_i64()) }
     fn take(mut c: Cursor) -> i32 fails { Bad } { c.take_i64(std.i32.MIN.to_i64(), std.i32.MAX.to_i64())?.to_i32() }
     fn absent(at: u64) -> i32 fails { Bad } { fail Bad { at, expected: "a required field" } }
 }
 
 impl Model for i64 {
     fn put(x: Self, mut out: Tape) { out.put_i64(x) }
+    fn write(x: Self, mut out: Writer) { out.i64(x) }
     fn take(mut c: Cursor) -> i64 fails { Bad } { c.take_i64(std.i64.MIN, std.i64.MAX)? }
     fn absent(at: u64) -> i64 fails { Bad } { fail Bad { at, expected: "a required field" } }
 }
 
 impl Model for f32 {
     fn put(x: Self, mut out: Tape) { out.put_f32(x) }
+    fn write(x: Self, mut out: Writer) { out.f32(x) }
     fn take(mut c: Cursor) -> f32 fails { Bad } { c.take_f64()?.to_f32() }
     fn absent(at: u64) -> f32 fails { Bad } { fail Bad { at, expected: "a required field" } }
 }
 
 impl Model for f64 {
     fn put(x: Self, mut out: Tape) { out.put_f64(x) }
+    fn write(x: Self, mut out: Writer) { out.f64(x) }
     fn take(mut c: Cursor) -> f64 fails { Bad } { c.take_f64()? }
     fn absent(at: u64) -> f64 fails { Bad } { fail Bad { at, expected: "a required field" } }
 }
@@ -118,6 +135,10 @@ impl<T: Model> Model for Vec<T> {
     fn put(x: Self, mut out: Tape) {
         out.put_seq(x.len())
         for i in 0..x.len() { Model.put(x[i], mut out) }
+    }
+    fn write(x: Self, mut out: Writer) {
+        out.seq(x.len())
+        for i in 0..x.len() { Model.write(x[i], mut out) }
     }
     fn take(mut c: Cursor) -> Vec<T> fails { Bad } {
         c.enter()?
@@ -141,6 +162,12 @@ impl<T: Model> Model for Option<T> {
             .None => out.put_nil(),
         }
     }
+    fn write(x: Self, mut out: Writer) {
+        match x {
+            .Some(v) => Model.write(v, mut out),
+            .None => out.nil(),
+        }
+    }
     fn take(mut c: Cursor) -> Option<T> fails { Bad } {
         if c.take_nil() { return .None }
         .Some(Model.take<T>(mut c)?)
@@ -151,6 +178,7 @@ impl<T: Model> Model for Option<T> {
 /// Same as the value it holds.
 impl<T: Model + std.Clone> Model for std.Box<T> {
     fn put(x: Self, mut out: Tape) { Model.put<T>(x.view(), mut out) }
+    fn write(x: Self, mut out: Writer) { Model.write<T>(x.view(), mut out) }
     fn take(mut c: Cursor) -> std.Box<T> fails { Bad } { std.Box.new(Model.take<T>(mut c)?) }
     fn absent(at: u64) -> std.Box<T> fails { Bad } { fail Bad { at, expected: "a required field" } }
 }

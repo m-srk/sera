@@ -234,7 +234,7 @@ test "invariant 4: writing again gives the same bytes" (_seed: u64, mut t: std.T
     assert sera_toml.encode(sera_toml.decode<Whole>(o)?)? == o
     let y = sera_yaml.encode(x)?
     assert sera_yaml.encode(sera_yaml.decode<Whole>(y)?)? == y
-    t.assume(x.score.is_finite())
+    if !x.score.is_finite() { t.reject(); return }
     let j = sera_json.encode(x)?
     assert sera_json.encode(sera_json.decode<Whole>(j)?)? == j
 }
@@ -342,7 +342,7 @@ test "invariant 11: an error says exactly where it is" (_seed: u64, mut t: std.T
     edit(mut e, mut t, tape.view_of(), 0, "")
     let Edit { out, path, .. } = move e
     // `raw` is the one field that takes binary data.
-    t.assume(path != "raw")
+    if path == "raw" { t.reject(); return }
     let why = why_tape<Whole>(move out)
     let where = if path == "" { "" } else { "$path: " }
     assert why.starts_with("${where}expected ") && why.ends_with(", found binary data")
@@ -372,7 +372,7 @@ test "invariant 12: input that's cut short or goes on too long fails" (_seed: u6
     m.push(more)
     assert !reads_cbor(c)
     assert !reads_msgpack(m)
-    t.assume(x.score.is_finite())
+    if !x.score.is_finite() { t.reject(); return }
     let j = sera_json.encode(x)?
     let cut = std.text.from_utf8_lossy(std.bytes.of_str(j).slice(0, t.pick(j.len())))
     assert !reads_json(cut)
@@ -428,7 +428,7 @@ test "invariant 16: a merged map never repeats a name, and the type's own field 
 
 test "invariant 17: every format gives the same value" (_seed: u64, mut t: std.Tape) {
     let x: Whole = t.draw()
-    t.assume(x.score.is_finite())
+    if !x.score.is_finite() { t.reject(); return }
     let a = sera_msgpack.decode<Whole>(sera_msgpack.encode(x)?)?
     let b = sera_toml.decode<Whole>(sera_toml.encode(a)?)?
     let c = sera_yaml.decode<Whole>(sera_yaml.encode(b)?)?

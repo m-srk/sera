@@ -92,7 +92,7 @@ priv fn put_bytes(mut out: std.bytes.Bytes, v: [u8]) {
 /// Reads one JSON value and nothing after it but white space.
 pub fn decode<T: sera.Model>(text: str) -> T fails { std.json.Bad, sera.Bad } {
     let doc = std.json.Doc.parse(text)?
-    let tape = sera.Tape.loose()
+    let tape = sera.Tape.loose_for_input(text.len())
     read(doc.root(), mut tape)?
     sera.from_tape<T>(move tape)?
 }

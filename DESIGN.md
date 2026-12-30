@@ -9,7 +9,19 @@
 
 Serde has no layer in the middle, because its methods are generic over the format. Blood has no generic trait methods ([blood#1532](https://github.com/anomalyco/blood/issues/1532)), so `put` and `take` need a concrete type to work with, and that's the tape.
 
-**Cost:** writing takes about 2 to 5 times as long as code written for one format, and reading about 2 times ([benchmarks](bench/README.md)). With generic trait methods, the tape could go.
+**Cost:** through the tape, writing takes about 2 to 6 times as long as code written for one format, and reading about 1.5 to 2.5 times ([benchmarks](bench/README.md)). With generic trait methods, the tape could go.
+
+## Writing without the tape
+
+MessagePack and CBOR are written without it. `sera.Model` has a fourth method, `write`, which gives each value straight to a `sera.Writer`, and the `Writer` holds Blood's own `msgpack` or `cbor` writer. This is why `core` depends on those two packages. The derive writes `write` next to `put`, and it takes about half the time.
+
+`write` has a default that calls `put` and writes the tokens, so nothing has to have a `write` of its own. Three things don't:
+
+- **A type with `flatten` fields.** Merging has to see all of its tokens.
+- **A field with its own `put` function.** The function writes to a tape.
+- **A hand-written type** that leaves `write` out.
+
+Each is written from tokens where it stands, and what's around it is still written directly. JSON, TOML and YAML are written from tokens as a whole, and reading always goes through the tape.
 
 ## Tokens
 
@@ -58,6 +70,7 @@ What has to hold for every value and every input. Unless it says otherwise, each
 | 18 | TOML refuses null and integers above `std.i64.MAX`, and changes nothing silently | I |
 | 19 | YAML aliases can't add more than 100,000 values | Example in `config_tests` |
 | 20 | The derive refuses options that can't work, such as two fields with one external name | By hand: a test can't contain code that doesn't compile |
+| 21 | MessagePack and CBOR written without the tape are the bytes that the tokens give | `tests/direct_tests.blood` |
 
 **Exceptions:**
 

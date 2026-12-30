@@ -3,4 +3,9 @@ Package {
     name: "sera"
     version: "0.3.0"
     caps: []
+    deps: [
+        // Their writers, for writing without the list of tokens.
+        Dep { name: "msgpack", source: .Blood }
+        Dep { name: "cbor", source: .Blood }
+    ]
 }

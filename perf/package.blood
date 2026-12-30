@@ -1,0 +1,20 @@
+/// The program behind the speed check. Run with `sh .github/perf_check.sh`.
+Package {
+    name: "sera_perf"
+    version: "0.3.0"
+    caps: [.Env]
+    entry: "main.blood"
+    deps: [
+        Dep { name: "sera" }
+        Dep { name: "sera_msgpack" }
+        Dep { name: "sera_cbor" }
+        Dep { name: "sera_json" }
+        Dep { name: "sera_toml" }
+        Dep { name: "sera_yaml" }
+        // Named for their error types.
+        Dep { name: "msgpack", source: .Blood }
+        Dep { name: "cbor", source: .Blood }
+        Dep { name: "toml", source: .Blood }
+        Dep { name: "yaml", source: .Blood }
+    ]
+}

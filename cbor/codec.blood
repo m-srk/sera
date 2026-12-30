@@ -1,8 +1,11 @@
 /// Any `sera.Model` type as CBOR (RFC 8949), definite lengths only.
 namespace sera_cbor
 
-pub fn encode<T: sera.Model>(x: T) -> Vec<u8> {
-    let tape = sera.to_tape(x)
+/// Written without the list of tokens, which is about twice as fast as from tokens.
+pub fn encode<T: sera.Model>(x: T) -> Vec<u8> { sera.direct_cbor(x) }
+
+/// CBOR for the one value that `tape` holds: the same bytes as `encode` gives for it.
+pub fn encode_tape(tape: sera.Tape) -> Vec<u8> {
     let tokens = tape.view_of()
     let e = cbor.Encoder.with_capacity(tokens.len() * 8)
     for i in 0..tokens.len() {
@@ -24,7 +27,7 @@ pub fn encode<T: sera.Model>(x: T) -> Vec<u8> {
 
 pub fn decode<T: sera.Model>(data: [u8]) -> T fails { cbor.Error, sera.Bad } {
     let d = cbor.Decoder.new(data, cbor.Options { allow_indefinite: false })?
-    let tape = sera.Tape.new()
+    let tape = sera.Tape.for_input(data.len())
     let pending: u64 = 1
     while pending > 0 {
         pending -= 1

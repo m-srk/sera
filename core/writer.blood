@@ -1,0 +1,136 @@
+/// Writing without the list of tokens. `Model.write` gives each value straight to a `Writer`,
+/// which holds a MessagePack or a CBOR writer. `sera_msgpack.encode` and `sera_cbor.encode` write
+/// this way. JSON, TOML and YAML are written from tokens.
+namespace sera
+
+/// Takes values in the order a tape would hold their tokens, and writes them as MessagePack or as
+/// CBOR as they arrive.
+pub struct Writer {
+    priv cbor: bool
+    /// A length that MessagePack can't hold. `sera_msgpack.encode` then starts again from tokens,
+    /// to fail with the error that says so.
+    priv broken: bool = false
+    priv msgpack_out: msgpack.Writer = msgpack.Writer.new()
+    priv cbor_out: cbor.Encoder = cbor.Encoder.new()
+    /// An empty tape for a value that's written from tokens. It's kept so that its room is still
+    /// there for the next such value.
+    priv spare: Tape = Tape.new()
+}
+
+/// MessagePack for `x`, written directly. `.None` when it has to be written from tokens: there's
+/// a length in it that MessagePack can't hold.
+pub fn direct_msgpack<T: Model>(x: T) -> Option<Vec<u8>> {
+    let out = Writer { cbor: false, msgpack_out: msgpack.Writer.with_capacity(1024) }
+    Model.write(x, mut out)
+    let Writer { broken, msgpack_out, .. } = move out
+    if broken { return .None }
+    .Some(msgpack.Writer.finish(move msgpack_out))
+}
+
+/// CBOR for `x`, written directly.
+pub fn direct_cbor<T: Model>(x: T) -> Vec<u8> {
+    let out = Writer { cbor: true, cbor_out: cbor.Encoder.with_capacity(1024) }
+    Model.write(x, mut out)
+    let Writer { cbor_out, .. } = move out
+    cbor.Encoder.finish(move cbor_out)
+}
+
+pub fn Writer.nil(mut w: Writer) {
+    if w.cbor { w.cbor_out.null() } else { w.msgpack_out.write_nil() }
+}
+
+pub fn Writer.bool(mut w: Writer, v: bool) {
+    if w.cbor { w.cbor_out.bool(v) } else { w.msgpack_out.write_bool(v) }
+}
+
+pub fn Writer.u64(mut w: Writer, v: u64) {
+    if w.cbor { w.cbor_out.u64(v) } else { w.msgpack_out.write_uint64(v) }
+}
+
+/// Both formats write a number that isn't negative as `u64` does, whatever its type. That's what
+/// a tape does too: its `Int` token is for negative numbers only.
+pub fn Writer.i64(mut w: Writer, v: i64) {
+    if w.cbor { w.cbor_out.i64(v) } else { w.msgpack_out.write_int64(v) }
+}
+
+pub fn Writer.f32(mut w: Writer, v: f32) {
+    if w.cbor { w.cbor_out.f32(v) } else { w.msgpack_out.write_f32(v) }
+}
+
+pub fn Writer.f64(mut w: Writer, v: f64) {
+    if w.cbor { w.cbor_out.f64(v) } else { w.msgpack_out.write_f64(v) }
+}
+
+pub fn Writer.text(mut w: Writer, v: str) {
+    if w.cbor { w.cbor_out.text(v) }
+    else { try { w.msgpack_out.write_str(v)? } catch { _ => { w.broken = true } } }
+}
+
+/// Binary data.
+pub fn Writer.bytes(mut w: Writer, v: [u8]) {
+    if w.cbor { w.cbor_out.bytes(v) }
+    else { try { w.msgpack_out.write_bin(v)? } catch { _ => { w.broken = true } } }
+}
+
+/// The header of a sequence. Its `len` items follow.
+pub fn Writer.seq(mut w: Writer, len: u64) {
+    if w.cbor { w.cbor_out.array(len) }
+    else if len > msgpack.MAX_WIRE_LEN { w.broken = true }
+    else { w.msgpack_out.write_array_len(len.to_u32()) }
+}
+
+/// The header of a map. Its `len` keys and values follow, alternating.
+pub fn Writer.map(mut w: Writer, len: u64) {
+    if w.cbor { w.cbor_out.map(len) }
+    else if len > msgpack.MAX_WIRE_LEN { w.broken = true }
+    else { w.msgpack_out.write_map_len(len.to_u32()) }
+}
+
+/// Everything `tape` holds, as if each value had been given one by one. This is how a value gets
+/// here that has no `write` of its own: see [[write_from_tokens]]. The loops are those of `sera_cbor.encode_tape` and
+/// `sera_msgpack.encode_tape`.
+pub fn Writer.tape(mut w: Writer, tape: Tape) {
+    let tokens = tape.view_of()
+    if w.cbor {
+        for i in 0..tokens.len() {
+            match tokens[i] {
+                .Nil => w.cbor_out.null(),
+                .Bool(v) => w.cbor_out.bool(v),
+                .Uint(v) => w.cbor_out.u64(v),
+                .Int(v) => w.cbor_out.i64(v),
+                .F32(v) => w.cbor_out.f32(v),
+                .F64(v) => w.cbor_out.f64(v),
+                .Text(v) => w.cbor_out.text(v),
+                .Bytes(v) => w.cbor_out.bytes(v.view_of()),
+                .Seq(n) => w.cbor_out.array(n),
+                .Map(n) => w.cbor_out.map(n),
+            }
+        }
+        return
+    }
+    for i in 0..tokens.len() {
+        match tokens[i] {
+            .Nil => w.msgpack_out.write_nil(),
+            .Bool(v) => w.msgpack_out.write_bool(v),
+            .Uint(v) => w.msgpack_out.write_uint64(v),
+            .Int(v) => w.msgpack_out.write_int64(v),
+            .F32(v) => w.msgpack_out.write_f32(v),
+            .F64(v) => w.msgpack_out.write_f64(v),
+            .Text(v) => try { w.msgpack_out.write_str(v)? } catch { _ => { w.broken = true } },
+            .Bytes(v) => try { w.msgpack_out.write_bin(v.view_of())? } catch { _ => { w.broken = true } },
+            .Seq(n) => if n > msgpack.MAX_WIRE_LEN { w.broken = true } else { w.msgpack_out.write_array_len(n.to_u32()) },
+            .Map(n) => if n > msgpack.MAX_WIRE_LEN { w.broken = true } else { w.msgpack_out.write_map_len(n.to_u32()) },
+        }
+    }
+}
+
+/// Writes `x` from its tokens: what `put` gives is written as `tape` writes it. For a value that
+/// has no `write` of its own.
+pub fn write_from_tokens<T: Model + ?Discard>(x: T, mut out: Writer) {
+    // The tape goes back afterwards, so that the next value finds its room still there.
+    let tape = std.mem.replace(mut out.spare, Tape.new())
+    Model.put(x, mut tape)
+    out.tape(tape)
+    tape.clear()
+    out.spare = tape
+}

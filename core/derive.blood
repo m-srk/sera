@@ -205,11 +205,20 @@ priv fn not_empty(mut b: std.meta.Builder, s: std.meta.Schema, slot: Slot, v: st
     quote { $(test_fn)($v) }
 }
 
-/// Writes a map of the fields. `ops` read them.
-priv fn put_record(mut b: std.meta.Builder, s: std.meta.Schema, slots: Vec<Slot>, ops: Vec<std.meta.Operand>, tag: Option<Tag>) -> std.meta.Expr fails { std.meta.Refused } {
-    let map = std.meta.declared_use(s, "sera.internal.map")?
-    let name = std.meta.declared_use(s, "sera.internal.name")?
-    let blob = std.meta.declared_use(s, "sera.internal.blob")?
+/// Whether any of the fields is merged into the type it's in.
+priv fn has_merges(slots: Vec<Slot>) -> bool {
+    for slot in slots { if !(slot.flat is .No) { return true } }
+    false
+}
+
+/// Writes a map of the fields. `ops` read them. With `direct`, this is the body of `write`, which
+/// gives each value to a `sera.Writer`, and otherwise that of `put`, which gives it to a tape. A
+/// record with merged fields has no `write` of its own.
+priv fn put_record(mut b: std.meta.Builder, s: std.meta.Schema, slots: Vec<Slot>, ops: Vec<std.meta.Operand>, tag: Option<Tag>, direct: bool) -> std.meta.Expr fails { std.meta.Refused } {
+    if direct && has_merges(slots) { fail refuse("", "a record with merged fields is written from its tokens") }
+    let map = std.meta.declared_use(s, if direct { "sera.internal.w_map" } else { "sera.internal.map" })?
+    let name = std.meta.declared_use(s, if direct { "sera.internal.w_name" } else { "sera.internal.name" })?
+    let blob = std.meta.declared_use(s, if direct { "sera.internal.w_blob" } else { "sera.internal.blob" })?
     let one_if = std.meta.declared_use(s, "sera.internal.one_if")?
     let model = s.trait_def
     let out = std.meta.param(mut b, 1)
@@ -238,9 +247,21 @@ priv fn put_record(mut b: std.meta.Builder, s: std.meta.Schema, slots: Vec<Slot>
             continue
         }
         let write = if slot.put_fn is .Some(f) {
-            quote { $(f)($v, mut $out) }
+            if direct {
+                // The field's own function writes tokens, so it gets a tape of its own.
+                let no_extra = std.meta.declared_use(s, "sera.internal.no_extra")?
+                let w_tape = std.meta.declared_use(s, "sera.internal.w_tape")?
+                let tape_ty = std.meta.named_ty(mut b, std.meta.declared_use(s, "sera.Tape")?)
+                let held_name = std.meta.numbered("held", i)
+                let held = std.meta.local(mut b, held_name)
+                std.meta.let_expr(mut b, held_name, tape_ty, quote { $(no_extra)() }, quote { $(f)($v, mut $held); $(w_tape)(mut $out, $held) })
+            } else {
+                quote { $(f)($v, mut $out) }
+            }
         } else if slot.blob {
             quote { $(blob)(mut $out, $v) }
+        } else if direct {
+            quote { $model.write($v, mut $out) }
         } else {
             quote { $model.put($v, mut $out) }
         }
@@ -293,38 +314,54 @@ priv fn take_record(mut b: std.meta.Builder, s: std.meta.Schema, slots: Vec<Slot
     let merges = for slot in slots { if !(slot.flat is .No) { break true } } else { false }
     let unknown = std.meta.declared_use(s, "sera.internal.unknown")?
     let hold = std.meta.declared_use(s, "sera.internal.hold")?
+    let is_name = std.meta.declared_use(s, "sera.internal.is_name")?
     let field_key = std.meta.local(mut b, key_name)
-    let chain = if merges {
+    // A name that no field has is the only one that's taken out of the tape.
+    let other = if merges {
         quote { $(hold)(mut $c, mut $extra, $field_key)? }
     } else {
         quote { $(unknown)(mut $c, $field_key, $strict, $inside)? }
     }
+    let chain = std.meta.let_expr(mut b, key_name, str_ty, quote { $(key_fn)(mut $c, $inside)? }, other)
     if tag != "" {
         let tag_key = std.meta.str_lit(mut b, tag)
-        chain = quote { if $(same)($field_key, $tag_key) { $(skip)(mut $c)? } else { $chain } }
+        chain = quote { if $(is_name)(mut $c, $tag_key) { $(skip)(mut $c)? } else { $chain } }
     }
-    for k in 0..slots.len() {
-        let i = slots.len() - 1 - k
-        if slots[i].skip || !(slots[i].flat is .No) { continue }
-        let wire = std.meta.str_lit(mut b, slots[i].wire)
-        let slot = std.meta.local(mut b, std.meta.numbered(slot_name, i))
-        let key = std.meta.local(mut b, key_name)
-        let read = if slots[i].take_fn is .Some(f) {
-            quote {
-                $(once)($c, $slot, $wire, $inside)?;
-                $slot = $opt.Some { value: try { $(f)(mut $c)? } catch { e => fail $(within)(e, $wire, $inside) } }
+    // Two chains over the fields. The first pass builds the plain one, which takes any field in any
+    // order. The second pass puts a chain in front of it that only asks for the field after the
+    // last one read, so input in the declared order costs one comparison per field, and not one
+    // for every field before it as well.
+    let next_name = "next_".concat(mark)
+    let next = std.meta.local(mut b, next_name)
+    for pass in 0..2u64 {
+        for k in 0..slots.len() {
+            let i = slots.len() - 1 - k
+            if slots[i].skip || !(slots[i].flat is .No) { continue }
+            let wire = std.meta.str_lit(mut b, slots[i].wire)
+            let slot = std.meta.local(mut b, std.meta.numbered(slot_name, i))
+            let read = if slots[i].take_fn is .Some(f) {
+                quote {
+                    $(once)($c, $slot, $wire, $inside)?;
+                    $slot = $opt.Some { value: try { $(f)(mut $c)? } catch { e => fail $(within)(e, $wire, $inside) } }
+                }
+            } else if slots[i].blob {
+                quote { $(fill_blob)(mut $c, mut $slot, $wire, $inside)? }
+            } else {
+                quote { $(fill)(mut $c, mut $slot, $wire, $inside)? }
             }
-        } else if slots[i].blob {
-            quote { $(fill_blob)(mut $c, mut $slot, $wire, $inside)? }
-        } else {
-            quote { $(fill)(mut $c, mut $slot, $wire, $inside)? }
+            let hit = quote { $(is_name)(mut $c, $wire) }
+            if slots[i].alias != "" {
+                let alias = std.meta.str_lit(mut b, slots[i].alias)
+                hit = quote { $hit || $(is_name)(mut $c, $alias) }
+            }
+            let after = std.meta.u64_lit(mut b, i + 1)
+            if pass == 0 {
+                chain = quote { if $hit { $read; $next = $after } else { $chain } }
+            } else {
+                let this = std.meta.u64_lit(mut b, i)
+                chain = quote { if $next == $this && ($hit) { $read; $next = $after } else { $chain } }
+            }
         }
-        let hit = quote { $(same)($key, $wire) }
-        if slots[i].alias != "" {
-            let alias = std.meta.str_lit(mut b, slots[i].alias)
-            hit = quote { $hit || $(same)($key, $alias) }
-        }
-        chain = quote { if $hit { $read } else { $chain } }
     }
     if merges {
         let no_extra = std.meta.declared_use(s, "sera.internal.no_extra")?
@@ -337,9 +374,9 @@ priv fn take_record(mut b: std.meta.Builder, s: std.meta.Schema, slots: Vec<Slot
         steps.push(std.meta.Step.Let { name: std.meta.numbered(slot_name, i), ty, value: quote { $opt.None {} } })
     }
     steps.push(std.meta.Step.Let { name: len_name.clone(), ty: u64_ty, value: quote { $(open_map)(mut $c, $inside)? } })
+    steps.push(std.meta.Step.Let { name: next_name.clone(), ty: u64_ty, value: quote { 0u64 } })
     let len = std.meta.local(mut b, len_name)
-    let body = std.meta.let_expr(mut b, key_name, str_ty, quote { $(key_fn)(mut $c, $inside)? }, chain)
-    steps.push(std.meta.Step.Do { expr: quote { for _: u64 in 0u64..$len { $body } } })
+    steps.push(std.meta.Step.Do { expr: quote { for _: u64 in 0u64..$len { $chain } } })
     if merges {
         let take_merged = std.meta.declared_use(s, "sera.internal.take_merged")?
         let leftover = std.meta.declared_use(s, "sera.internal.leftover")?
@@ -432,16 +469,23 @@ priv fn model_impl(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.R
     let strict = std.meta.attr_bool(head, "deny_unknown_fields")?
     let b = std.meta.builder(s)
     let c = std.meta.param(mut b, 0)
-    let (put, read) = match std.meta.def_info(s, s.target).shape {
+    let w_whole = std.meta.declared_use(s, "sera.internal.w_whole")?
+    let whole = std.meta.param(mut b, 0)
+    let writer = std.meta.param(mut b, 1)
+    // A type with merged fields is written from its tokens: merging has to see them all.
+    let from_tokens = quote { $(w_whole)($whole, mut $writer) }
+    let (put, read, write) = match std.meta.def_info(s, s.target).shape {
         std.meta.DefShape.Struct { fields, .. } => {
             check_place(head, "", "a struct", ["rename_all", "deny_unknown_fields"])?
             let slots = slots_of(s, fields, case, "")?
-            (put_record(mut b, s, slots, std.meta.struct_ops(0, fields), .None)?, take_record(mut b, s, slots, "", "", "", "", strict)?)
+            let write = if has_merges(slots) { from_tokens } else { put_record(mut b, s, slots, std.meta.struct_ops(0, fields), .None, true)? }
+            (put_record(mut b, s, slots, std.meta.struct_ops(0, fields), .None, false)?, take_record(mut b, s, slots, "", "", "", "", strict)?, write)
         },
         std.meta.DefShape.Enum { variants, .. } => {
             check_place(head, "", "an enum", ["rename_all", "rename_all_fields", "tag", "deny_unknown_fields"])?
             let tag = text_option(head, "tag", "")?
-            enum_bodies(mut b, s, variants, case, case_option(head, "rename_all_fields")?, tag, strict)?
+            let (put, read, write, merges) = enum_bodies(mut b, s, variants, case, case_option(head, "rename_all_fields")?, tag, strict)?
+            (put, read, if merges { from_tokens } else { write })
         },
         _ => fail refuse("", "`sera.Model` needs a struct or an enum"),
     }
@@ -457,14 +501,22 @@ priv fn model_impl(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.R
         std.meta.ImplFn { name: "put", overflow: mode, body: put },
         std.meta.ImplFn { name: "take", overflow: mode, body: take },
         std.meta.ImplFn { name: "absent", overflow: mode, body: absent },
+        std.meta.ImplFn { name: "write", overflow: mode, body: write },
     ])
 }
 
 /// Without `tag`, a variant without fields is its name, and one with fields is a one-entry map
 /// from its name. With `tag`, every variant is a map that has its name in the tag field.
-priv fn enum_bodies(mut b: std.meta.Builder, s: std.meta.Schema, variants: Vec<std.meta.Variant>, case: str, field_case: str, tag: str, strict: bool) -> (std.meta.Expr, std.meta.Expr) fails { std.meta.Refused } {
+///
+/// Gives the bodies of `put`, `take` and `write`, and whether a variant has merged fields. If one
+/// has, the `write` here isn't whole, and the enum is written from its tokens.
+priv fn enum_bodies(mut b: std.meta.Builder, s: std.meta.Schema, variants: Vec<std.meta.Variant>, case: str, field_case: str, tag: str, strict: bool) -> (std.meta.Expr, std.meta.Expr, std.meta.Expr, bool) fails { std.meta.Refused } {
     let map = std.meta.declared_use(s, "sera.internal.map")?
     let name_fn = std.meta.declared_use(s, "sera.internal.name")?
+    let w_map = std.meta.declared_use(s, "sera.internal.w_map")?
+    let w_name = std.meta.declared_use(s, "sera.internal.w_name")?
+    let direct_arms: Vec<std.meta.MatchArm> = []
+    let merges = false
     let is_bare = std.meta.declared_use(s, "sera.internal.is_bare")?
     let open_variant = std.meta.declared_use(s, "sera.internal.open_variant")?
     let find_tag = std.meta.declared_use(s, "sera.internal.find_tag")?
@@ -495,14 +547,29 @@ priv fn enum_bodies(mut b: std.meta.Builder, s: std.meta.Schema, variants: Vec<s
         let pat = std.meta.variant_bind_pat(mut b, target, v.name, "f_", v.fields)
         let ops = std.meta.local_ops("f_", v.fields)
         let write = if tag != "" {
-            put_record(mut b, s, slots, ops, .Some(Tag { key: tag.clone(), variant: wire.clone() }))?
+            put_record(mut b, s, slots, ops, .Some(Tag { key: tag.clone(), variant: wire.clone() }), false)?
         } else if bare {
             quote { $(name_fn)(mut $out, $text) }
         } else {
-            let record = put_record(mut b, s, slots, ops, .None)?
+            let record = put_record(mut b, s, slots, ops, .None, false)?
             quote { $(map)(mut $out, 1u64); $(name_fn)(mut $out, $text); $record }
         }
         arms.push(std.meta.arm(mut b, pat, write))
+        // The same for `write`, unless a merged field means the enum won't have one.
+        if has_merges(slots) { merges = true }
+        if !merges {
+            let direct_ops = std.meta.local_ops("f_", v.fields)
+            let direct = if tag != "" {
+                put_record(mut b, s, slots, direct_ops, .Some(Tag { key: tag.clone(), variant: wire.clone() }), true)?
+            } else if bare {
+                quote { $(w_name)(mut $out, $text) }
+            } else {
+                let record = put_record(mut b, s, slots, direct_ops, .None, true)?
+                quote { $(w_map)(mut $out, 1u64); $(w_name)(mut $out, $text); $record }
+            }
+            let direct_pat = std.meta.variant_bind_pat(mut b, target, v.name, "f_", v.fields)
+            direct_arms.push(std.meta.arm(mut b, direct_pat, direct))
+        }
         let name = v.name.clone()
         let mark = std.meta.numbered("v", i).concat("_")
         let inside = if tag != "" { "" } else { wire.clone() }
@@ -532,7 +599,7 @@ priv fn enum_bodies(mut b: std.meta.Builder, s: std.meta.Schema, variants: Vec<s
     } else {
         steps.push(std.meta.Step.Let { name: "variant_tag", ty: str_ty, value: quote { $(find_tag)($c, $tag_key)? } })
     }
-    (quote { match $x { ..$arms } }, std.meta.seq(mut b, steps, chain))
+    (quote { match $x { ..$arms } }, std.meta.seq(mut b, steps, chain), quote { match $x { ..$direct_arms } }, merges)
 }
 
 /// The deriver behind `@derive(sera.Model)`.
