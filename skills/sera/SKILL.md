@@ -5,7 +5,7 @@ description: Read and write Blood types as JSON, TOML, YAML, MessagePack or CBOR
 
 # Sera
 
-Sera is for [Blood](https://github.com/anomalyco/blood) 0.0.25, the programming language by Anomaly. You put `@derive(sera.Model)` on a type, and each format package can then read and write it.
+Sera is for [Blood](https://github.com/anomalyco/blood) 0.0.26, the programming language by Anomaly. You put `@derive(sera.Model)` on a type, and each format package can then read and write it.
 
 ## When to use it
 
@@ -21,6 +21,12 @@ Add `sera` and the formats you need to `deps` in `package.blood`, then run `bloo
 Dep { name: "sera", source: .Git { url: "https://github.com/m-srk/sera", tag: "v0.3.0", path: "core" } }
 Dep { name: "sera_json", source: .Git { url: "https://github.com/m-srk/sera", tag: "v0.3.0", path: "json" } }
 Dep { name: "sera_toml", source: .Git { url: "https://github.com/m-srk/sera", tag: "v0.3.0", path: "toml" } }
+```
+
+Code that names a format's own error, such as `toml.Error` below, also needs that package in `deps`:
+
+```blood
+Dep { name: "toml", source: .Blood }
 ```
 
 ## Functions

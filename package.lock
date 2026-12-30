@@ -4,36 +4,36 @@ Lock {
       name: "cbor"
       url: "https://github.com/anomalyco/blood.git"
       version: "0.1.0"
-      ref: "refs/tags/v0.0.25"
-      commit: "427981f4d5a53da52eaa1f70b75170bd23c2de46"
-      hash: "blake3:f4f938d425818d24bf2990fd7db2871bb4a982ec3c3842d299ca4019a380c122"
+      ref: "refs/tags/v0.0.26"
+      commit: "5e39bf1df33b6f948a10ad29dc8060682bf0233d"
+      hash: "blake3:5dd921d41a6952a4fe598599a6571688469ea4132de26e54a142f477b48eab10"
       path: "pkg/cbor"
     }
     LockedDep {
       name: "msgpack"
       url: "https://github.com/anomalyco/blood.git"
       version: "0.1.0"
-      ref: "refs/tags/v0.0.25"
-      commit: "427981f4d5a53da52eaa1f70b75170bd23c2de46"
-      hash: "blake3:247068d47f54aa3884e6bea1c86312f1c63c9d1da9ca34ff3b6048f56ec8aa61"
+      ref: "refs/tags/v0.0.26"
+      commit: "5e39bf1df33b6f948a10ad29dc8060682bf0233d"
+      hash: "blake3:9f6e9f17aa3279388a93014560fb2f7000bf4523a7beca1deeff22bd23bac7c5"
       path: "pkg/msgpack"
     }
     LockedDep {
       name: "toml"
       url: "https://github.com/anomalyco/blood.git"
       version: "0.1.0"
-      ref: "refs/tags/v0.0.25"
-      commit: "427981f4d5a53da52eaa1f70b75170bd23c2de46"
-      hash: "blake3:8544f6e7adf1b4ea304352f605ac062907ce7dd3cbe77fc09ad2acaf732c179c"
+      ref: "refs/tags/v0.0.26"
+      commit: "5e39bf1df33b6f948a10ad29dc8060682bf0233d"
+      hash: "blake3:8a6e9b4319d2960b54e8b4e28c98e7ed8ea0cc2a61a0a713363bc9de0174becc"
       path: "pkg/toml"
     }
     LockedDep {
       name: "yaml"
       url: "https://github.com/anomalyco/blood.git"
       version: "0.1.0"
-      ref: "refs/tags/v0.0.25"
-      commit: "427981f4d5a53da52eaa1f70b75170bd23c2de46"
-      hash: "blake3:bf2e365b7014d1bb30ebf3a728afa3737206ed4d2d28fd77a3675099433cc750"
+      ref: "refs/tags/v0.0.26"
+      commit: "5e39bf1df33b6f948a10ad29dc8060682bf0233d"
+      hash: "blake3:c4c74e25437cc377d12a277de23a9daf5d182fc27fca70f830c40792fa1a5752"
       path: "pkg/yaml"
     }
   ]

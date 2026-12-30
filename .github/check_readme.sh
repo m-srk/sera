@@ -16,7 +16,11 @@ for file, start, name in [
     found = [b for b in re.findall(r"^```blood\n(.*?)^```", text, re.M | re.S) if b.startswith(start)]
     if len(found) != 1:
         sys.exit(f"{file} needs exactly one code block that starts with `{start}`, and has {len(found)}")
-    open(f"{app}/{name}", "w", encoding="utf-8").write(found[0])
+    code = found[0]
+    if name == "package.blood":
+        # The skill's example names `toml.Error`, so it needs this too, as the skill says.
+        code = code.replace("deps: [", 'deps: [\n        Dep { name: "toml", source: .Blood }', 1)
+    open(f"{app}/{name}", "w", encoding="utf-8").write(code)
 PY
 cd "$app"
 tag=$(sed -n 's/.*tag: "\([^"]*\)".*/\1/p' package.blood | sort -u)

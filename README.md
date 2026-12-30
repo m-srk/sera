@@ -8,7 +8,7 @@
 
 [![CI](https://github.com/m-srk/sera/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/m-srk/sera/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/m-srk/sera?color=b3261e)](https://github.com/m-srk/sera/releases/latest)
-[![Blood 0.0.25](https://img.shields.io/badge/Blood-0.0.25-b3261e)](https://github.com/anomalyco/blood)
+[![Blood 0.0.26](https://img.shields.io/badge/Blood-0.0.26-b3261e)](https://github.com/anomalyco/blood)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
 [Quick start](#quick-start) · [Options](#options) · [Errors](#errors) · [Limits](#limits) · [Design](DESIGN.md) · [Planned](#planned)
@@ -26,7 +26,7 @@
 - **Errors that say where.** `shapes[1].Circle.center.y: expected a signed integer in range, found null`
 - **The options you'd expect from Serde.** Rename, alias, default, skip, flatten, tagged enums and strict mode.
 - **Real binary data.** A `bytes` field is binary in MessagePack and CBOR, not a list of numbers.
-- **Tested on its promises.** [20 invariants](DESIGN.md#invariants), 18 of them checked on random data.
+- **Tested on its promises.** [21 invariants](DESIGN.md#invariants), 19 of them checked on random data.
 - **Open to new formats.** A format is a separate package that never needs to know your types.
 
 > [!WARNING]
@@ -34,7 +34,7 @@
 
 ## Quick start
 
-You need [Blood](https://github.com/anomalyco/blood) 0.0.25. In a new folder, save this as `package.blood`, with only the formats you want:
+You need [Blood](https://github.com/anomalyco/blood) 0.0.26. In a new folder, save this as `package.blood`, with only the formats you want:
 
 ```blood
 Package {
@@ -191,6 +191,8 @@ let order = try { sera_json.decode<Order>(text)? } catch {
 }
 ```
 
+To name the error of another format, such as `toml.Error`, add its package to `deps`: `Dep { name: "toml", source: .Blood }`.
+
 ## Limits
 
 - `bytes` fields are lists of numbers in JSON, TOML and YAML. Only MessagePack and CBOR have a binary type here.
@@ -208,7 +210,9 @@ let order = try { sera_json.decode<Order>(text)? } catch {
 
 ## Speed
 
-Sera reads or writes a small record with six fields in about 0.1 to 0.2 microseconds as JSON, MessagePack or CBOR. Values pass through an in-memory list of tokens, so code written by hand for one format is faster. Skipping that step needs generic trait methods, which Blood doesn't have yet ([blood#1532](https://github.com/anomalyco/blood/issues/1532)). The [benchmarks](bench/README.md) have the details.
+Sera reads or writes a small record with six fields in about 0.1 to 0.3 microseconds as JSON, MessagePack or CBOR. MessagePack and CBOR are written straight from the type. Everything else passes through an in-memory list of tokens: reading, and writing JSON, TOML and YAML. That's why code written by hand for one format is faster. Skipping the list everywhere needs generic trait methods, which Blood doesn't have yet ([blood#1532](https://github.com/anomalyco/blood/issues/1532)). The [benchmarks](bench/README.md) have the details.
+
+CI also guards speed: `sh .github/perf_check.sh` counts the CPU instructions each format takes and fails if one grows by more than 3% over [its baseline](perf/baseline-x86_64.txt). It needs Linux and valgrind.
 
 ## Tests
 
@@ -234,6 +238,6 @@ Nothing here has a date.
 - **More enum layouts:** untagged, and with the tag and the content in two separate fields.
 - **Bytes as text:** base64 or hex for `bytes` fields in JSON, TOML and YAML.
 - **Pretty JSON**, for files that people read.
-- **Faster reading and writing**, without the list of tokens in between. This waits for generic trait methods in Blood ([blood#1532](https://github.com/anomalyco/blood/issues/1532)).
+- **Faster reading, and faster JSON,** without the list of tokens in between. MessagePack and CBOR are already written without it. The rest waits for generic trait methods in Blood ([blood#1532](https://github.com/anomalyco/blood/issues/1532)).
 - **Arrays of any length.** This waits for const generics in Blood ([blood#234](https://github.com/anomalyco/blood/issues/234)).
 - **More formats** in their own packages, if people ask for them.

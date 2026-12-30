@@ -1,8 +1,17 @@
 /// Any `sera.Model` type as MessagePack.
 namespace sera_msgpack
 
+/// Written without the list of tokens, which is about twice as fast as from tokens. A value with
+/// a length in it that MessagePack can't hold is written from tokens, to fail there.
 pub fn encode<T: sera.Model>(x: T) -> Vec<u8> fails { msgpack.Error } {
-    let tape = sera.to_tape(x)
+    match sera.direct_msgpack(x) {
+        .Some(bytes) => bytes,
+        .None => encode_tape(sera.to_tape(x))?,
+    }
+}
+
+/// MessagePack for the one value that `tape` holds: the same bytes as `encode` gives for it.
+pub fn encode_tape(tape: sera.Tape) -> Vec<u8> fails { msgpack.Error } {
     let tokens = tape.view_of()
     let w = msgpack.Writer.with_capacity(tokens.len() * 8)
     for i in 0..tokens.len() {
@@ -24,7 +33,7 @@ pub fn encode<T: sera.Model>(x: T) -> Vec<u8> fails { msgpack.Error } {
 
 pub fn decode<T: sera.Model>(data: [u8]) -> T fails { msgpack.Error, sera.Bad } {
     let r = msgpack.Reader.new(data)?
-    let tape = sera.Tape.new()
+    let tape = sera.Tape.for_input(data.len())
     let pending: u64 = 1
     while pending > 0 {
         pending -= 1

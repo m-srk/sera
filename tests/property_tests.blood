@@ -74,7 +74,7 @@ test "property: anything survives the binary formats" (_seed: u64, mut t: std.Ta
 test "property: anything survives JSON, and matches std.Json" (_seed: u64, mut t: std.Tape) {
     let x: Anything = t.draw()
     // JSON has no NaN or infinity.
-    t.assume(x.float.is_finite() && x.single.is_finite())
+    if !(x.float.is_finite() && x.single.is_finite()) { t.reject(); return }
     let text = sera_json.encode(x)?
     assert text == std.json.encode(x)
     assert same(x, sera_json.decode<Anything>(text)?)
@@ -83,7 +83,7 @@ test "property: anything survives JSON, and matches std.Json" (_seed: u64, mut t
 test "property: anything survives TOML" (_seed: u64, mut t: std.Tape) {
     let x: Anything = t.draw()
     // TOML has no null, so a list can't hold `.None`.
-    for k in x.kinds { if k is .Deep { of } { for v in of { t.assume(v.is_some()) } } }
+    for k in x.kinds { if k is .Deep { of } { for v in of { if v.is_none() { t.reject(); return } } } }
     assert same(x, sera_toml.decode<Anything>(sera_toml.encode(x)?)?)
 }
 
@@ -107,7 +107,7 @@ test "property: collections survive every format" (_seed: u64, mut t: std.Tape) 
 
 test "property: merged fields survive" (_seed: u64, mut t: std.Tape) {
     let x: Merged = t.draw()
-    for name in ["id", "page", "note", "kind", "text", "list"] { t.assume(!x.rest.contains(name)) }
+    for name in ["id", "page", "note", "kind", "text", "list"] { if x.rest.contains(name) { t.reject(); return } }
     let c = sera_cbor.encode(x)
     assert std.bytes.eq(c, sera_cbor.encode(sera_cbor.decode<Merged>(c)?))
     assert std.bytes.eq(c, sera_cbor.encode(sera_yaml.decode<Merged>(sera_yaml.encode(x)?)?))

@@ -1,0 +1,196 @@
+/// MessagePack and CBOR are written without the list of tokens: `Model.write` gives each value
+/// straight to the format. These tests hold that way of writing to what the tokens give.
+namespace sera_tests
+
+/// Whether `x` is written directly in both formats as its tokens are written.
+priv fn direct_agrees<T: sera.Model>(x: T) -> bool {
+    let m: Option<Vec<u8>> = try sera_msgpack.encode_tape(sera.to_tape(x))
+    let .Some(want) = m else { return false }
+    let .Some(got) = sera.direct_msgpack(x) else { return false }
+    std.bytes.eq(got, want) && std.bytes.eq(sera.direct_cbor(x), sera_cbor.encode_tape(sera.to_tape(x)))
+}
+
+/// Whether `encode` gives what the tokens give, or fails where they fail.
+priv fn encode_agrees<T: sera.Model>(x: T) -> bool {
+    let m: Option<Vec<u8>> = try sera_msgpack.encode(x)
+    let want: Option<Vec<u8>> = try sera_msgpack.encode_tape(sera.to_tape(x))
+    let same = match (m, want) { (.Some(a), .Some(b)) => std.bytes.eq(a, b), (.None, .None) => true, _ => false }
+    same && std.bytes.eq(sera_cbor.encode(x), sera_cbor.encode_tape(sera.to_tape(x)))
+}
+
+/// Merged structs inside lists inside a merged struct.
+@derive(sera.Model, std.Draw)
+pub struct Nest { pub items: Vec<Merged>, @sera.Model(flatten) pub paging: Paging2 }
+@derive(sera.Model, std.Draw)
+pub struct Top { pub name: str, pub nests: Vec<Nest>, pub last: Option<Merged> }
+
+test "direct: random values are written as their tokens are" (_seed: u64, mut t: std.Tape) {
+    let a: Anything = t.draw()
+    assert direct_agrees(a) && encode_agrees(a)
+    let w: Whole = t.draw()
+    assert direct_agrees(w) && encode_agrees(w)
+    let c: Collections = t.draw()
+    assert direct_agrees(c) && encode_agrees(c)
+}
+
+test "direct: merged structs are written as their tokens are" (_seed: u64, mut t: std.Tape) {
+    let m: Merged = t.draw()
+    assert direct_agrees(m) && encode_agrees(m)
+    let top: Top = t.draw()
+    assert direct_agrees(top) && encode_agrees(top)
+}
+
+@derive(sera.Model)
+pub struct Edges {
+    pub unsigned: Vec<u64>
+    pub signed: Vec<i64>
+    pub floats: Vec<f64>
+    pub singles: Vec<f32>
+    pub texts: Vec<str>
+    @sera.Model(bytes) pub short: Vec<u8>
+    @sera.Model(bytes) pub long: Vec<u8>
+    pub flags: Vec<bool>
+    pub by_number: Map<i64, Option<str>>
+    pub empty: Vec<Vec<str>>
+}
+
+priv fn repeat(piece: str, times: u64) -> str {
+    let out = ""
+    for _ in 0..times { out.push(piece) }
+    out
+}
+
+test "direct: every width of number, text, binary data and list" {
+    let zero: f64 = 0.0
+    let long: Vec<u8> = []
+    for i in 0..300u64 { long.push((i % 251).to_u8()) }
+    let flags: Vec<bool> = []
+    for i in 0..300u64 { flags.push(i % 3 == 0) }
+    let by_number: Map<i64, Option<str>> = Map.new()
+    by_number.insert(-70_000, .None)
+    by_number.insert(0, .Some("zero"))
+    by_number.insert(70_000, .Some(""))
+    let x = Edges {
+        unsigned: [0, 23, 24, 127, 128, 255, 256, 65_535, 65_536, 4_294_967_295, 4_294_967_296, std.u64.MAX],
+        signed: [-1, -24, -25, -32, -33, -128, -129, -256, -257, -32_768, -32_769, -2_147_483_648, -2_147_483_649, std.i64.MIN, std.i64.MAX],
+        floats: [zero, -zero, 1.5, -1e300, 1e-300, zero / zero, 1.0 / zero, -1.0 / zero],
+        singles: [0.0f32, 0.1f32, -3.5f32, 3.4e38f32],
+        texts: ["", "a", repeat("b", 23), repeat("c", 24), repeat("d", 31), repeat("e", 32), repeat("é", 127), repeat("f", 255), repeat("g", 256), "quote \" slash \\ line\n tab\t \x01 é 😀"],
+        short: [0u8, 255u8],
+        long,
+        flags,
+        by_number,
+        empty: [[], [""], []],
+    }
+    assert direct_agrees(x) && encode_agrees(x)
+    let lists: Vec<Vec<u8>> = []
+    for n in [0u64, 15, 16, 23, 24, 255, 256] {
+        let list: Vec<u8> = []
+        for i in 0..n { list.push(i.to_u8()) }
+        lists.push(list)
+    }
+    assert direct_agrees(lists) && encode_agrees(lists)
+}
+
+@derive(sera.Model)
+pub struct Widest { pub text: str, @sera.Model(bytes) pub raw: Vec<u8>, pub flags: Vec<bool> }
+
+/// 65,536 is the first length that needs the widest header.
+test "direct: the widest headers" {
+    let raw: Vec<u8> = []
+    let flags: Vec<bool> = []
+    for i in 0..65_536u64 { raw.push((i % 251).to_u8()); flags.push(i % 3 == 0) }
+    let x = Widest { text: std.text.from_utf8_lossy(raw.view_of()), raw, flags }
+    assert x.text.len() >= 65_536
+    let .Some(m) = sera.direct_msgpack(x) else { assert false; return }
+    assert std.bytes.eq(m, sera_msgpack.encode_tape(sera.to_tape(x))?)
+    assert std.bytes.eq(sera.direct_cbor(x), sera_cbor.encode_tape(sera.to_tape(x)))
+}
+
+// Hand-written types that put something other than one whole value.
+
+pub struct TwoValues {}
+impl sera.Model for TwoValues {
+    fn put(_x: Self, mut out: sera.Tape) { out.put_u64(1); out.put_u64(2) }
+    fn take(mut c: sera.Cursor) -> TwoValues fails { sera.Bad } { c.skip()?; TwoValues {} }
+    fn absent(at: u64) -> TwoValues fails { sera.Bad } { fail sera.Bad { at, expected: "a value" } }
+}
+
+pub struct NoValue {}
+impl sera.Model for NoValue {
+    fn put(_x: Self, mut _out: sera.Tape) {}
+    fn take(mut c: sera.Cursor) -> NoValue fails { sera.Bad } { c.skip()?; NoValue {} }
+    fn absent(at: u64) -> NoValue fails { sera.Bad } { fail sera.Bad { at, expected: "a value" } }
+}
+
+pub struct HalfList {}
+impl sera.Model for HalfList {
+    fn put(_x: Self, mut out: sera.Tape) { out.put_seq(2); out.put_bool(true) }
+    fn take(mut c: sera.Cursor) -> HalfList fails { sera.Bad } { c.skip()?; HalfList {} }
+    fn absent(at: u64) -> HalfList fails { sera.Bad } { fail sera.Bad { at, expected: "a value" } }
+}
+
+test "direct: a hand-written type that puts something other than one value is written as before" {
+    // MessagePack and CBOR write whatever comes, from tokens or not. JSON refuses it.
+    assert direct_agrees(Wrong {}) && direct_agrees(TwoValues {}) && direct_agrees(NoValue {}) && direct_agrees(HalfList {})
+    let inside: Vec<TwoValues> = [TwoValues {}, TwoValues {}]
+    assert direct_agrees(inside) && encode_agrees(inside)
+    let two: Option<str> = try sera_json.encode(TwoValues {})
+    let none: Option<str> = try sera_json.encode(NoValue {})
+    let half: Option<str> = try sera_json.encode(HalfList {})
+    assert two is .None && none is .None && half is .None
+}
+
+priv fn put_shout(x: str, mut out: sera.Tape) { out.put_seq(2); out.put_text(x.upper()); out.put_u64(x.len()) }
+priv fn take_shout(mut c: sera.Cursor) -> str from {} fails { sera.Bad } {
+    let _ = c.take_seq()?
+    let text = c.take_text()?
+    let _ = c.take_u64(std.u64.MAX)?
+    text.lower()
+}
+
+@derive(sera.Model)
+pub struct Custom {
+    @sera.Model(put: put_shout, take: take_shout) pub word: str
+    @sera.Model(flatten) pub paging: Paging2
+    pub tail: u8
+}
+
+/// The same field in a type that has a `write` of its own.
+@derive(sera.Model)
+pub struct Plain { pub head: u8, @sera.Model(put: put_shout, take: take_shout) pub word: str, pub tail: Vec<Custom> }
+
+test "direct: a field with its own functions, alone and next to a merged struct" {
+    let x = Custom { word: "hello", paging: Paging2 { page: 3, note: .Some("n") }, tail: 9 }
+    assert direct_agrees(x) && encode_agrees(x)
+    assert sera_json.encode(x)? == "{\"word\":[\"HELLO\",5],\"page\":3,\"note\":\"n\",\"tail\":9}"
+    assert sera_json.decode<Custom>(sera_json.encode(x)?)?.word == "hello"
+    let p = Plain { head: 1, word: "abc", tail: [x.clone(), x] }
+    assert direct_agrees(p) && encode_agrees(p)
+    assert sera_json.decode<Plain>(sera_json.encode(p)?)?.word == "abc"
+}
+
+/// A hand-written type with no `write`, so it's written from its tokens wherever it turns up.
+pub struct Celsius { pub tenths: i64 }
+impl sera.Model for Celsius {
+    fn put(x: Self, mut out: sera.Tape) { out.put_map(1); out.put_text("c"); out.put_f64(x.tenths.to_f64() / 10.0) }
+    fn take(mut c: sera.Cursor) -> Celsius fails { sera.Bad } {
+        let _ = c.take_map()?
+        let _ = c.take_text()?
+        Celsius { tenths: (c.take_f64()? * 10.0).round().to_i64() }
+    }
+    fn absent(at: u64) -> Celsius fails { sera.Bad } { fail sera.Bad { at, expected: "a value" } }
+}
+
+@derive(sera.Model)
+pub struct Reading { pub place: str, pub now: Celsius, pub past: Vec<Celsius>, pub by_day: Map<str, Option<Celsius>> }
+
+test "direct: a hand-written type inside derived ones" {
+    let by_day: Map<str, Option<Celsius>> = Map.new()
+    by_day.insert("mon", .Some(Celsius { tenths: -35 }))
+    by_day.insert("tue", .None)
+    let x = Reading { place: "roof", now: Celsius { tenths: 215 }, past: [Celsius { tenths: 0 }, Celsius { tenths: 301 }], by_day }
+    assert direct_agrees(x) && encode_agrees(x)
+    assert sera_json.encode(x)? == "{\"place\":\"roof\",\"now\":{\"c\":21.5},\"past\":[{\"c\":0.0},{\"c\":30.1}],\"by_day\":{\"mon\":{\"c\":-3.5},\"tue\":null}}"
+    assert sera_msgpack.decode<Reading>(sera_msgpack.encode(x)?)?.now.tenths == 215
+}

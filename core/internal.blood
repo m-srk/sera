@@ -2,6 +2,12 @@
 namespace sera.internal
 
 pub fn map(mut out: sera.Tape, len: u64) { out.put_map(len) }
+// The same three for `write`, and two ways to write from tokens what has no `write` of its own.
+pub fn w_map(mut out: sera.Writer, len: u64) { out.map(len) }
+pub fn w_name(mut out: sera.Writer, v: str) { out.text(v) }
+pub fn w_blob(mut out: sera.Writer, v: Vec<u8>) { out.bytes(v.view_of()) }
+pub fn w_whole<T: sera.Model>(x: T, mut out: sera.Writer) { sera.write_from_tokens(x, mut out) }
+pub fn w_tape(mut out: sera.Writer, tape: sera.Tape) { out.tape(tape) }
 pub fn name(mut out: sera.Tape, v: str) { out.put_text(v) }
 pub fn blob(mut out: sera.Tape, v: Vec<u8>) { out.put_bytes(v.view_of()) }
 
@@ -14,6 +20,8 @@ pub fn key(mut c: sera.Cursor, inside: str) -> str fails { sera.Bad } {
     try { c.take_text()? } catch { e => fail e.within(inside) }
 }
 pub fn same(a: str, b: str) -> bool { a == b }
+@inline(always)
+pub fn is_name(mut c: sera.Cursor, name: str) -> bool { c.take_name(name) }
 pub fn skip(mut c: sera.Cursor) fails { sera.Bad } { c.skip()? }
 
 /// A failure that isn't about the next token. `inside` is the variant being read, or empty.

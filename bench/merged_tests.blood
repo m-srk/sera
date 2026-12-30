@@ -1,0 +1,76 @@
+/// 200 records with a merged struct in each, which Sera writes by a longer way than plain ones.
+namespace sera_bench
+
+@derive(sera.Model)
+pub struct Source { pub host: str, pub retries: u8 }
+
+@derive(sera.Model)
+pub struct Entry {
+    pub at: i64
+    pub kind: str
+    @sera.Model(flatten) pub source: Source
+    pub labels: Map<str, str>
+    pub ok: bool
+}
+
+priv fn entries() -> Vec<Entry> {
+    let out: Vec<Entry> = []
+    for i in 0..200u64 {
+        let labels: Map<str, str> = Map.new()
+        labels.insert("region", "eu-west-${i % 4}")
+        labels.insert("tier", "gold")
+        out.push(Entry {
+            at: i.to_i64() * 1000 - 30_000,
+            kind: if i % 2 == 0 { "opened" } else { "closed" },
+            source: Source { host: "host-${i}.example.com", retries: (i % 5).to_u8() },
+            labels,
+            ok: i % 7 != 0,
+        })
+    }
+    out
+}
+
+test "merged records survive each format" {
+    let xs = entries()
+    let m = sera_msgpack.encode(xs)?
+    let c = sera_cbor.encode(xs)
+    let j = sera_json.encode(xs)?
+    assert std.bytes.eq(sera_cbor.encode(sera_msgpack.decode<Vec<Entry>>(m)?), c)
+    assert std.bytes.eq(sera_cbor.encode(sera_cbor.decode<Vec<Entry>>(c)?), c)
+    assert sera_json.encode(sera_json.decode<Vec<Entry>>(j)?)? == j
+}
+
+pub fn bench_merged_msgpack_encode(mut b: std.perf.Bencher) -> u64 {
+    let xs = entries()
+    let total: u64 = 0
+    while b.step() { total = total.wrapping_add((try { sera_msgpack.encode(xs)? } catch { _ => return 0 }).len()) }
+    total
+}
+
+pub fn bench_merged_msgpack_decode(mut b: std.perf.Bencher) -> u64 {
+    let data = try { sera_msgpack.encode(entries())? } catch { _ => return 0 }
+    let total: u64 = 0
+    while b.step() { total = total.wrapping_add((try { sera_msgpack.decode<Vec<Entry>>(data)? } catch { _ => return 0 }).len()) }
+    total
+}
+
+pub fn bench_merged_cbor_encode(mut b: std.perf.Bencher) -> u64 {
+    let xs = entries()
+    let total: u64 = 0
+    while b.step() { total = total.wrapping_add(sera_cbor.encode(xs).len()) }
+    total
+}
+
+pub fn bench_merged_json_encode(mut b: std.perf.Bencher) -> u64 {
+    let xs = entries()
+    let total: u64 = 0
+    while b.step() { total = total.wrapping_add((try { sera_json.encode(xs)? } catch { _ => return 0 }).len()) }
+    total
+}
+
+pub fn bench_merged_json_decode(mut b: std.perf.Bencher) -> u64 {
+    let data = try { sera_json.encode(entries())? } catch { _ => return 0 }
+    let total: u64 = 0
+    while b.step() { total = total.wrapping_add((try { sera_json.decode<Vec<Entry>>(data)? } catch { _ => return 0 }).len()) }
+    total
+}

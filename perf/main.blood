@@ -1,0 +1,151 @@
+/// Writes or reads one batch of records a number of times, in one format. The speed check counts
+/// the CPU instructions that takes, so the records use every part of Sera: plain fields, options,
+/// lists, maps, binary data, both kinds of enum and a merged struct.
+namespace sera_perf
+
+@derive(sera.Model)
+pub struct Order {
+    pub id: u64
+    pub user: str
+    pub price: f64
+    pub paid: bool
+    pub note: Option<str>
+    pub tags: Vec<str>
+}
+
+@derive(sera.Model)
+@sera.Model(tag: "kind", rename_all: "snake_case")
+pub enum Event { Opened, Moved { from: i32, to: i32 }, Closed { reason: str } }
+
+@derive(sera.Model)
+pub enum Shape { Dot, Box { w: u32, h: u32 }, Pair(u8, str) }
+
+@derive(sera.Model)
+pub struct Source { pub host: str, pub retries: u8 = 3 }
+
+@derive(sera.Model)
+pub struct Entry {
+    pub at: i64
+    pub event: Event
+    pub shape: Shape
+    @sera.Model(flatten) pub source: Source
+    pub labels: Map<str, str>
+    @sera.Model(bytes) pub raw: Vec<u8>
+}
+
+@derive(sera.Model)
+pub struct Batch { pub orders: Vec<Order>, pub entries: Vec<Entry> }
+
+priv fn batch() -> Batch {
+    let orders: Vec<Order> = []
+    for i in 0..200u64 {
+        orders.push(Order {
+            id: 10_000 + i,
+            user: "customer-number-${i}@example.com",
+            price: 19.25 + i.to_f64(),
+            paid: i % 2 == 0,
+            note: if i % 3 == 0 { .Some("leave at the door") } else { .None },
+            tags: ["new", "express"],
+        })
+    }
+    let entries: Vec<Entry> = []
+    for i in 0..60u64 {
+        let labels: Map<str, str> = Map.new()
+        labels.insert("region", "eu-west-${i % 4}")
+        labels.insert("tier", "gold")
+        let raw: Vec<u8> = []
+        for j in 0..16u64 { raw.push(((i * 7 + j) % 256).to_u8()) }
+        entries.push(Entry {
+            at: i.to_i64() * 1000 - 30_000,
+            event: if i % 3 == 0 { .Opened } else if i % 3 == 1 { .Moved { from: -5, to: i.to_i32() } } else { .Closed { reason: "done" } },
+            shape: if i % 3 == 0 { .Dot } else if i % 3 == 1 { .Box { w: 640, h: 480 } } else { .Pair(7, "seven") },
+            source: Source { host: "host-${i}.example.com", retries: (i % 5).to_u8() },
+            labels,
+            raw,
+        })
+    }
+    Batch { orders, entries }
+}
+
+priv fn msgpack_write(x: Batch, rounds: u64) -> u64 fails { msgpack.Error } {
+    let total: u64 = 0
+    for _ in 0..rounds { total += sera_msgpack.encode(x)?.len() }
+    total
+}
+priv fn msgpack_read(x: Batch, rounds: u64) -> u64 fails { msgpack.Error, sera.Bad } {
+    let data = sera_msgpack.encode(x)?
+    let total: u64 = 0
+    for _ in 0..rounds { total += sera_msgpack.decode<Batch>(data)?.orders.len() }
+    total
+}
+priv fn cbor_write(x: Batch, rounds: u64) -> u64 {
+    let total: u64 = 0
+    for _ in 0..rounds { total += sera_cbor.encode(x).len() }
+    total
+}
+priv fn cbor_read(x: Batch, rounds: u64) -> u64 fails { cbor.Error, sera.Bad } {
+    let data = sera_cbor.encode(x)
+    let total: u64 = 0
+    for _ in 0..rounds { total += sera_cbor.decode<Batch>(data)?.orders.len() }
+    total
+}
+priv fn json_write(x: Batch, rounds: u64) -> u64 fails { sera.Bad } {
+    let total: u64 = 0
+    for _ in 0..rounds { total += sera_json.encode(x)?.len() }
+    total
+}
+priv fn json_read(x: Batch, rounds: u64) -> u64 fails { std.json.Bad, sera.Bad } {
+    let text = sera_json.encode(x)?
+    let total: u64 = 0
+    for _ in 0..rounds { total += sera_json.decode<Batch>(text)?.orders.len() }
+    total
+}
+priv fn toml_write(x: Batch, rounds: u64) -> u64 fails { toml.Error, sera.Bad } {
+    let total: u64 = 0
+    for _ in 0..rounds { total += sera_toml.encode(x)?.len() }
+    total
+}
+priv fn toml_read(x: Batch, rounds: u64) -> u64 fails { toml.Error, sera.Bad } {
+    let text = sera_toml.encode(x)?
+    let total: u64 = 0
+    for _ in 0..rounds { total += sera_toml.decode<Batch>(text)?.orders.len() }
+    total
+}
+priv fn yaml_write(x: Batch, rounds: u64) -> u64 fails { sera.Bad } {
+    let total: u64 = 0
+    for _ in 0..rounds { total += sera_yaml.encode(x)?.len() }
+    total
+}
+priv fn yaml_read(x: Batch, rounds: u64) -> u64 fails { yaml.Error, sera.Bad } {
+    let text = sera_yaml.encode(x)?
+    let total: u64 = 0
+    for _ in 0..rounds { total += sera_yaml.decode<Batch>(text)?.orders.len() }
+    total
+}
+
+/// `sera-perf WHAT ROUNDS`, where WHAT is `start` or a format and `-write` or `-read`. `start`
+/// only builds the records, so the check can take that part away. Exits 0 if all went well.
+pub fn main() -> u8 needs { std.sys.Env } {
+    let args = std.os.args()
+    if args.len() < 2 { return 2 }
+    let what = args[args.len() - 2].clone()
+    let rounds = try { std.num.parse_u64(args[args.len() - 1])? } catch { _ => return 2 }
+    let x = batch()
+    let done: u64 = try {
+        match what {
+            "start" => rounds,
+            "msgpack-write" => msgpack_write(x, rounds)?,
+            "msgpack-read" => msgpack_read(x, rounds)?,
+            "cbor-write" => cbor_write(x, rounds),
+            "cbor-read" => cbor_read(x, rounds)?,
+            "json-write" => json_write(x, rounds)?,
+            "json-read" => json_read(x, rounds)?,
+            "toml-write" => toml_write(x, rounds)?,
+            "toml-read" => toml_read(x, rounds)?,
+            "yaml-write" => yaml_write(x, rounds)?,
+            "yaml-read" => yaml_read(x, rounds)?,
+            _ => return 2,
+        }
+    } catch { _ => return 1 }
+    if done >= rounds { 0 } else { 1 }
+}

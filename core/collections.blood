@@ -7,6 +7,12 @@ namespace sera
 /// `Cursor.key_to_number` turns them back.
 pub trait Key {
     fn put_key(k: Self, mut out: Tape);
+    /// The same straight to a format. Without it, the key is written from its token.
+    fn write_key(k: Self, mut out: Writer) {
+        let tape = Tape.new()
+        Key.put_key(k, mut tape)
+        out.tape(tape)
+    }
     fn take_key(mut c: Cursor) -> Self from {} fails { Bad };
     /// How a path to an error shows the key, such as `["a"]` or `[5]`.
     fn label(k: Self) -> str;
@@ -14,12 +20,14 @@ pub trait Key {
 
 impl Key for str {
     fn put_key(k: Self, mut out: Tape) { out.put_text(k) }
+    fn write_key(k: Self, mut out: Writer) { out.text(k) }
     fn take_key(mut c: Cursor) -> str fails { Bad } { c.take_text()? }
     fn label(k: Self) -> str { "[\"$k\"]" }
 }
 
 impl Key for u8 {
     fn put_key(k: Self, mut out: Tape) { out.put_u64(k.to_u64()) }
+    fn write_key(k: Self, mut out: Writer) { out.u64(k.to_u64()) }
     fn take_key(mut c: Cursor) -> u8 fails { Bad } {
         c.key_to_number()
         c.take_u64(std.u8.MAX.to_u64())?.to_u8()
@@ -28,6 +36,7 @@ impl Key for u8 {
 }
 impl Key for i8 {
     fn put_key(k: Self, mut out: Tape) { out.put_i64(k.to_i64()) }
+    fn write_key(k: Self, mut out: Writer) { out.i64(k.to_i64()) }
     fn take_key(mut c: Cursor) -> i8 fails { Bad } {
         c.key_to_number()
         c.take_i64(std.i8.MIN.to_i64(), std.i8.MAX.to_i64())?.to_i8()
@@ -37,6 +46,7 @@ impl Key for i8 {
 
 impl Key for u16 {
     fn put_key(k: Self, mut out: Tape) { out.put_u64(k.to_u64()) }
+    fn write_key(k: Self, mut out: Writer) { out.u64(k.to_u64()) }
     fn take_key(mut c: Cursor) -> u16 fails { Bad } {
         c.key_to_number()
         c.take_u64(std.u16.MAX.to_u64())?.to_u16()
@@ -45,6 +55,7 @@ impl Key for u16 {
 }
 impl Key for i16 {
     fn put_key(k: Self, mut out: Tape) { out.put_i64(k.to_i64()) }
+    fn write_key(k: Self, mut out: Writer) { out.i64(k.to_i64()) }
     fn take_key(mut c: Cursor) -> i16 fails { Bad } {
         c.key_to_number()
         c.take_i64(std.i16.MIN.to_i64(), std.i16.MAX.to_i64())?.to_i16()
@@ -54,6 +65,7 @@ impl Key for i16 {
 
 impl Key for u32 {
     fn put_key(k: Self, mut out: Tape) { out.put_u64(k.to_u64()) }
+    fn write_key(k: Self, mut out: Writer) { out.u64(k.to_u64()) }
     fn take_key(mut c: Cursor) -> u32 fails { Bad } {
         c.key_to_number()
         c.take_u64(std.u32.MAX.to_u64())?.to_u32()
@@ -62,6 +74,7 @@ impl Key for u32 {
 }
 impl Key for i32 {
     fn put_key(k: Self, mut out: Tape) { out.put_i64(k.to_i64()) }
+    fn write_key(k: Self, mut out: Writer) { out.i64(k.to_i64()) }
     fn take_key(mut c: Cursor) -> i32 fails { Bad } {
         c.key_to_number()
         c.take_i64(std.i32.MIN.to_i64(), std.i32.MAX.to_i64())?.to_i32()
@@ -71,6 +84,7 @@ impl Key for i32 {
 
 impl Key for u64 {
     fn put_key(k: Self, mut out: Tape) { out.put_u64(k) }
+    fn write_key(k: Self, mut out: Writer) { out.u64(k) }
     fn take_key(mut c: Cursor) -> u64 fails { Bad } {
         c.key_to_number()
         c.take_u64(std.u64.MAX)?
@@ -79,6 +93,7 @@ impl Key for u64 {
 }
 impl Key for i64 {
     fn put_key(k: Self, mut out: Tape) { out.put_i64(k) }
+    fn write_key(k: Self, mut out: Writer) { out.i64(k) }
     fn take_key(mut c: Cursor) -> i64 fails { Bad } {
         c.key_to_number()
         c.take_i64(std.i64.MIN, std.i64.MAX)?
@@ -95,6 +110,15 @@ impl<K: Key + Eq + std.Hash, V: Model> Model for std.Map<K, V> {
         for i in 0..keys.len() {
             Key.put_key(keys[i], mut out)
             Model.put(values[i], mut out)
+        }
+    }
+    fn write(x: Self, mut out: Writer) {
+        out.map(x.len())
+        let keys = x.keys_view()
+        let values = x.values_view()
+        for i in 0..keys.len() {
+            Key.write_key(keys[i], mut out)
+            Model.write(values[i], mut out)
         }
     }
     fn take(mut c: Cursor) -> std.Map<K, V> fails { Bad } {
@@ -120,6 +144,13 @@ impl<K: Key + Eq + std.Hash, V: Model> Model for std.OrderedMap<K, V> {
         x.for_each { k, v =>
             Key.put_key(k, mut out)
             Model.put(v, mut out)
+        }
+    }
+    fn write(x: Self, mut out: Writer) {
+        out.map(x.len())
+        x.for_each { k, v =>
+            Key.write_key(k, mut out)
+            Model.write(v, mut out)
         }
     }
     fn take(mut c: Cursor) -> std.OrderedMap<K, V> fails { Bad } {
@@ -148,6 +179,13 @@ impl<K: Key + std.Ord, V: Model> Model for std.BTreeMap<K, V> {
             Model.put(v, mut out)
         }
     }
+    fn write(x: Self, mut out: Writer) {
+        out.map(x.len())
+        x.for_each { k, v =>
+            Key.write_key(k, mut out)
+            Model.write(v, mut out)
+        }
+    }
     fn take(mut c: Cursor) -> std.BTreeMap<K, V> fails { Bad } {
         c.enter()?
         defer c.leave()
@@ -171,6 +209,10 @@ impl<T: Model + Eq + std.Hash> Model for std.Set<T> {
         out.put_seq(x.len())
         for v in x.items_view() { Model.put(v, mut out) }
     }
+    fn write(x: Self, mut out: Writer) {
+        out.seq(x.len())
+        for v in x.items_view() { Model.write(v, mut out) }
+    }
     fn take(mut c: Cursor) -> std.Set<T> fails { Bad } {
         c.enter()?
         defer c.leave()
@@ -190,6 +232,10 @@ impl<T: Model + std.Ord> Model for std.BTreeSet<T> {
     fn put(x: Self, mut out: Tape) {
         out.put_seq(x.len())
         x.for_each { v => Model.put(v, mut out) }
+    }
+    fn write(x: Self, mut out: Writer) {
+        out.seq(x.len())
+        x.for_each { v => Model.write(v, mut out) }
     }
     fn take(mut c: Cursor) -> std.BTreeSet<T> fails { Bad } {
         c.enter()?
@@ -222,6 +268,11 @@ impl<A: Model, B: Model> Model for (A, B) {
         Model.put(x.0, mut out)
         Model.put(x.1, mut out)
     }
+    fn write(x: Self, mut out: Writer) {
+        out.seq(2)
+        Model.write(x.0, mut out)
+        Model.write(x.1, mut out)
+    }
     fn take(mut c: Cursor) -> (A, B) fails { Bad } {
         c.enter()?
         defer c.leave()
@@ -239,6 +290,12 @@ impl<A: Model, B: Model, C: Model> Model for (A, B, C) {
         Model.put(x.0, mut out)
         Model.put(x.1, mut out)
         Model.put(x.2, mut out)
+    }
+    fn write(x: Self, mut out: Writer) {
+        out.seq(3)
+        Model.write(x.0, mut out)
+        Model.write(x.1, mut out)
+        Model.write(x.2, mut out)
     }
     fn take(mut c: Cursor) -> (A, B, C) fails { Bad } {
         c.enter()?
@@ -259,6 +316,13 @@ impl<A: Model, B: Model, C: Model, D: Model> Model for (A, B, C, D) {
         Model.put(x.1, mut out)
         Model.put(x.2, mut out)
         Model.put(x.3, mut out)
+    }
+    fn write(x: Self, mut out: Writer) {
+        out.seq(4)
+        Model.write(x.0, mut out)
+        Model.write(x.1, mut out)
+        Model.write(x.2, mut out)
+        Model.write(x.3, mut out)
     }
     fn take(mut c: Cursor) -> (A, B, C, D) fails { Bad } {
         c.enter()?
@@ -281,6 +345,14 @@ impl<A: Model, B: Model, C: Model, D: Model, E: Model> Model for (A, B, C, D, E)
         Model.put(x.2, mut out)
         Model.put(x.3, mut out)
         Model.put(x.4, mut out)
+    }
+    fn write(x: Self, mut out: Writer) {
+        out.seq(5)
+        Model.write(x.0, mut out)
+        Model.write(x.1, mut out)
+        Model.write(x.2, mut out)
+        Model.write(x.3, mut out)
+        Model.write(x.4, mut out)
     }
     fn take(mut c: Cursor) -> (A, B, C, D, E) fails { Bad } {
         c.enter()?
@@ -305,6 +377,15 @@ impl<A: Model, B: Model, C: Model, D: Model, E: Model, F: Model> Model for (A, B
         Model.put(x.3, mut out)
         Model.put(x.4, mut out)
         Model.put(x.5, mut out)
+    }
+    fn write(x: Self, mut out: Writer) {
+        out.seq(6)
+        Model.write(x.0, mut out)
+        Model.write(x.1, mut out)
+        Model.write(x.2, mut out)
+        Model.write(x.3, mut out)
+        Model.write(x.4, mut out)
+        Model.write(x.5, mut out)
     }
     fn take(mut c: Cursor) -> (A, B, C, D, E, F) fails { Bad } {
         c.enter()?
@@ -331,6 +412,16 @@ impl<A: Model, B: Model, C: Model, D: Model, E: Model, F: Model, G: Model> Model
         Model.put(x.4, mut out)
         Model.put(x.5, mut out)
         Model.put(x.6, mut out)
+    }
+    fn write(x: Self, mut out: Writer) {
+        out.seq(7)
+        Model.write(x.0, mut out)
+        Model.write(x.1, mut out)
+        Model.write(x.2, mut out)
+        Model.write(x.3, mut out)
+        Model.write(x.4, mut out)
+        Model.write(x.5, mut out)
+        Model.write(x.6, mut out)
     }
     fn take(mut c: Cursor) -> (A, B, C, D, E, F, G) fails { Bad } {
         c.enter()?
@@ -360,6 +451,17 @@ impl<A: Model, B: Model, C: Model, D: Model, E: Model, F: Model, G: Model, H: Mo
         Model.put(x.6, mut out)
         Model.put(x.7, mut out)
     }
+    fn write(x: Self, mut out: Writer) {
+        out.seq(8)
+        Model.write(x.0, mut out)
+        Model.write(x.1, mut out)
+        Model.write(x.2, mut out)
+        Model.write(x.3, mut out)
+        Model.write(x.4, mut out)
+        Model.write(x.5, mut out)
+        Model.write(x.6, mut out)
+        Model.write(x.7, mut out)
+    }
     fn take(mut c: Cursor) -> (A, B, C, D, E, F, G, H) fails { Bad } {
         c.enter()?
         defer c.leave()
@@ -384,6 +486,10 @@ impl<T: Model> Model for [T; 1] {
         out.put_seq(1)
         for i in 0..1 { Model.put(x[i], mut out) }
     }
+    fn write(x: Self, mut out: Writer) {
+        out.seq(1)
+        for i in 0..1 { Model.write(x[i], mut out) }
+    }
     fn take(mut c: Cursor) -> [T; 1] fails { Bad } {
         c.enter()?
         defer c.leave()
@@ -398,6 +504,10 @@ impl<T: Model> Model for [T; 2] {
     fn put(x: Self, mut out: Tape) {
         out.put_seq(2)
         for i in 0..2 { Model.put(x[i], mut out) }
+    }
+    fn write(x: Self, mut out: Writer) {
+        out.seq(2)
+        for i in 0..2 { Model.write(x[i], mut out) }
     }
     fn take(mut c: Cursor) -> [T; 2] fails { Bad } {
         c.enter()?
@@ -414,6 +524,10 @@ impl<T: Model> Model for [T; 3] {
     fn put(x: Self, mut out: Tape) {
         out.put_seq(3)
         for i in 0..3 { Model.put(x[i], mut out) }
+    }
+    fn write(x: Self, mut out: Writer) {
+        out.seq(3)
+        for i in 0..3 { Model.write(x[i], mut out) }
     }
     fn take(mut c: Cursor) -> [T; 3] fails { Bad } {
         c.enter()?
@@ -432,6 +546,10 @@ impl<T: Model> Model for [T; 4] {
         out.put_seq(4)
         for i in 0..4 { Model.put(x[i], mut out) }
     }
+    fn write(x: Self, mut out: Writer) {
+        out.seq(4)
+        for i in 0..4 { Model.write(x[i], mut out) }
+    }
     fn take(mut c: Cursor) -> [T; 4] fails { Bad } {
         c.enter()?
         defer c.leave()
@@ -449,6 +567,10 @@ impl<T: Model> Model for [T; 5] {
     fn put(x: Self, mut out: Tape) {
         out.put_seq(5)
         for i in 0..5 { Model.put(x[i], mut out) }
+    }
+    fn write(x: Self, mut out: Writer) {
+        out.seq(5)
+        for i in 0..5 { Model.write(x[i], mut out) }
     }
     fn take(mut c: Cursor) -> [T; 5] fails { Bad } {
         c.enter()?
@@ -469,6 +591,10 @@ impl<T: Model> Model for [T; 6] {
         out.put_seq(6)
         for i in 0..6 { Model.put(x[i], mut out) }
     }
+    fn write(x: Self, mut out: Writer) {
+        out.seq(6)
+        for i in 0..6 { Model.write(x[i], mut out) }
+    }
     fn take(mut c: Cursor) -> [T; 6] fails { Bad } {
         c.enter()?
         defer c.leave()
@@ -488,6 +614,10 @@ impl<T: Model> Model for [T; 7] {
     fn put(x: Self, mut out: Tape) {
         out.put_seq(7)
         for i in 0..7 { Model.put(x[i], mut out) }
+    }
+    fn write(x: Self, mut out: Writer) {
+        out.seq(7)
+        for i in 0..7 { Model.write(x[i], mut out) }
     }
     fn take(mut c: Cursor) -> [T; 7] fails { Bad } {
         c.enter()?
@@ -510,6 +640,10 @@ impl<T: Model> Model for [T; 8] {
         out.put_seq(8)
         for i in 0..8 { Model.put(x[i], mut out) }
     }
+    fn write(x: Self, mut out: Writer) {
+        out.seq(8)
+        for i in 0..8 { Model.write(x[i], mut out) }
+    }
     fn take(mut c: Cursor) -> [T; 8] fails { Bad } {
         c.enter()?
         defer c.leave()
@@ -531,6 +665,10 @@ impl<T: Model> Model for [T; 9] {
     fn put(x: Self, mut out: Tape) {
         out.put_seq(9)
         for i in 0..9 { Model.put(x[i], mut out) }
+    }
+    fn write(x: Self, mut out: Writer) {
+        out.seq(9)
+        for i in 0..9 { Model.write(x[i], mut out) }
     }
     fn take(mut c: Cursor) -> [T; 9] fails { Bad } {
         c.enter()?
@@ -555,6 +693,10 @@ impl<T: Model> Model for [T; 10] {
         out.put_seq(10)
         for i in 0..10 { Model.put(x[i], mut out) }
     }
+    fn write(x: Self, mut out: Writer) {
+        out.seq(10)
+        for i in 0..10 { Model.write(x[i], mut out) }
+    }
     fn take(mut c: Cursor) -> [T; 10] fails { Bad } {
         c.enter()?
         defer c.leave()
@@ -578,6 +720,10 @@ impl<T: Model> Model for [T; 11] {
     fn put(x: Self, mut out: Tape) {
         out.put_seq(11)
         for i in 0..11 { Model.put(x[i], mut out) }
+    }
+    fn write(x: Self, mut out: Writer) {
+        out.seq(11)
+        for i in 0..11 { Model.write(x[i], mut out) }
     }
     fn take(mut c: Cursor) -> [T; 11] fails { Bad } {
         c.enter()?
@@ -604,6 +750,10 @@ impl<T: Model> Model for [T; 12] {
         out.put_seq(12)
         for i in 0..12 { Model.put(x[i], mut out) }
     }
+    fn write(x: Self, mut out: Writer) {
+        out.seq(12)
+        for i in 0..12 { Model.write(x[i], mut out) }
+    }
     fn take(mut c: Cursor) -> [T; 12] fails { Bad } {
         c.enter()?
         defer c.leave()
@@ -629,6 +779,10 @@ impl<T: Model> Model for [T; 13] {
     fn put(x: Self, mut out: Tape) {
         out.put_seq(13)
         for i in 0..13 { Model.put(x[i], mut out) }
+    }
+    fn write(x: Self, mut out: Writer) {
+        out.seq(13)
+        for i in 0..13 { Model.write(x[i], mut out) }
     }
     fn take(mut c: Cursor) -> [T; 13] fails { Bad } {
         c.enter()?
@@ -657,6 +811,10 @@ impl<T: Model> Model for [T; 14] {
         out.put_seq(14)
         for i in 0..14 { Model.put(x[i], mut out) }
     }
+    fn write(x: Self, mut out: Writer) {
+        out.seq(14)
+        for i in 0..14 { Model.write(x[i], mut out) }
+    }
     fn take(mut c: Cursor) -> [T; 14] fails { Bad } {
         c.enter()?
         defer c.leave()
@@ -684,6 +842,10 @@ impl<T: Model> Model for [T; 15] {
     fn put(x: Self, mut out: Tape) {
         out.put_seq(15)
         for i in 0..15 { Model.put(x[i], mut out) }
+    }
+    fn write(x: Self, mut out: Writer) {
+        out.seq(15)
+        for i in 0..15 { Model.write(x[i], mut out) }
     }
     fn take(mut c: Cursor) -> [T; 15] fails { Bad } {
         c.enter()?
@@ -714,6 +876,10 @@ impl<T: Model> Model for [T; 16] {
         out.put_seq(16)
         for i in 0..16 { Model.put(x[i], mut out) }
     }
+    fn write(x: Self, mut out: Writer) {
+        out.seq(16)
+        for i in 0..16 { Model.write(x[i], mut out) }
+    }
     fn take(mut c: Cursor) -> [T; 16] fails { Bad } {
         c.enter()?
         defer c.leave()
@@ -743,6 +909,10 @@ impl<T: Model> Model for [T; 20] {
     fn put(x: Self, mut out: Tape) {
         out.put_seq(20)
         for i in 0..20 { Model.put(x[i], mut out) }
+    }
+    fn write(x: Self, mut out: Writer) {
+        out.seq(20)
+        for i in 0..20 { Model.write(x[i], mut out) }
     }
     fn take(mut c: Cursor) -> [T; 20] fails { Bad } {
         c.enter()?
@@ -777,6 +947,10 @@ impl<T: Model> Model for [T; 24] {
     fn put(x: Self, mut out: Tape) {
         out.put_seq(24)
         for i in 0..24 { Model.put(x[i], mut out) }
+    }
+    fn write(x: Self, mut out: Writer) {
+        out.seq(24)
+        for i in 0..24 { Model.write(x[i], mut out) }
     }
     fn take(mut c: Cursor) -> [T; 24] fails { Bad } {
         c.enter()?
@@ -815,6 +989,10 @@ impl<T: Model> Model for [T; 32] {
     fn put(x: Self, mut out: Tape) {
         out.put_seq(32)
         for i in 0..32 { Model.put(x[i], mut out) }
+    }
+    fn write(x: Self, mut out: Writer) {
+        out.seq(32)
+        for i in 0..32 { Model.write(x[i], mut out) }
     }
     fn take(mut c: Cursor) -> [T; 32] fails { Bad } {
         c.enter()?
