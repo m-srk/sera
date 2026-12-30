@@ -453,3 +453,82 @@ test "invariant 18: TOML refuses what it can't hold" (_seed: u64, mut t: std.Tap
     assert text.is_some() == holds
     if text is .Some(s) { assert std.bytes.eq(bytes_of(list), bytes_of(sera_toml.decode<Map<str, Vec<Option<u64>>>>(s)?)) }
 }
+
+/// What a YAML 1.1 or 1.2 reader takes for something other than text when it isn't quoted.
+priv fn yaml_traps() -> Vec<str> {
+    [
+        "NO", "no", "on", "Off", "Yes", "y", "N", "~", "null", "Null", "NULL", "true", "False", "",
+        "12", "-1", "+1", "0", "00", "1.5", "1.", ".5", "1e3", "1_000", "0b1", "0x1F", "0o17", "017", "1:20",
+        ".inf", "-.INF", ".NaN", "2001-01-01", "2001-01-01T10:00:00Z", "100000000000000000000",
+        "=", "<<", "-", "--- x", "...", "- x", "? x", "a: b", "x:", "a #b", "#x", "@x", "`x", "%x", "!x", "&x", "*x",
+        "|", ">", "[x", "]", "{x", "}", "x,", "'x'", "\"x\"", " x", "x ", "x\ny", "x\ty", "é",
+    ]
+}
+
+test "invariant 22: text that YAML could take for something else comes back as text" (_seed: u64, mut t: std.Tape) {
+    let words = yaml_traps()
+    // The fixed words, then some of them joined in a random way.
+    let joiners = ["", " ", ": ", " #", "-", ".", ","]
+    for _ in 0..4 {
+        let word = words[t.pick(words.len())].clone()
+        word.push(joiners[t.pick(joiners.len())])
+        word.push(words[t.pick(words.len())])
+        words.push(word)
+    }
+    assert sera_yaml.decode<Vec<str>>(sera_yaml.encode(words)?)? == words
+    let keys: Map<str, str> = Map.new()
+    for w in words { keys.insert(w.clone(), w.clone()) }
+    let back = sera_yaml.decode<Map<str, str>>(sera_yaml.encode(keys)?)?
+    assert back.len() == keys.len()
+    for w in words { assert back.get(w)? == w }
+}
+
+priv fn yaml_says<T: sera.Model>(text: str) -> str {
+    try { sera_json.encode(sera_yaml.decode<T>(text)?)? } catch { yaml.Error { .. } => "syntax", e => e.message() }
+}
+
+test "invariant 23: a YAML number is never read as text" (_seed: u64, mut t: std.Tape) {
+    // Too wide for 64 bits: twenty digits or more, the first of them not a zero.
+    let digits = "${t.uint_span(1, 9)}"
+    for _ in 0..t.uint_span(20, 40) { digits.push("${t.uint_span(0, 9)}") }
+    let sign = ["", "-", "+"][t.pick(3)]
+    let wide = "$sign$digits"
+    assert yaml_says<Vec<str>>("[$wide]") == "[0]: expected text, found a float"
+    assert yaml_says<Vec<u64>>("[$wide]") == "[0]: expected an unsigned integer in range, found a float"
+    assert yaml_says<Vec<i64>>("[$wide]") == "[0]: expected a signed integer in range, found a float"
+    let float = sera_yaml.decode<Vec<f64>>("[$wide]")?
+    assert float[0] == (std.num.parse_f64(if sign == "+" { digits.clone() } else { wide.clone() }) ?? 0.0) && float[0].abs() >= 1.0e20
+    // In quotes or with a tag, it's the text it was.
+    assert sera_yaml.decode<Vec<str>>("[\"$wide\", '$wide', !!str $wide]")? == [wide.clone(), wide.clone(), wide.clone()]
+    // One that fits is still exact.
+    let fits = t.draw<u64>()
+    assert yaml_says<Vec<u64>>("[$fits]") == "[$fits]"
+    assert yaml_says<Vec<str>>("[$fits]") == "[0]: expected text, found $fits"
+}
+
+@derive(sera.Model, std.Draw)
+pub struct GapItem { pub a: Option<i8>, pub b: Option<i8> = .Some(1) }
+
+@derive(sera.Model, std.Draw)
+pub struct Gappy {
+    pub plain: Option<u8>
+    pub named: Option<str> = .Some("root")
+    pub none: Option<bool> = .None
+    pub items: Vec<GapItem>
+    pub days: Map<str, Option<u8>>
+    @sera.Model(flatten) pub last: GapItem
+}
+
+test "invariant 24: TOML leaves a `.None` out only if reading gives it back" (_seed: u64, mut t: std.Tape) {
+    let x: Gappy = t.draw()
+    // A field left out is read as its default, and a map loses the key.
+    let lost = x.named.is_none() || x.last.b.is_none()
+    for item in x.items { if item.b.is_none() { lost = true } }
+    x.days.for_each { _, v => if v.is_none() { lost = true } }
+    let text = (try sera_toml.encode(x)).ok()
+    assert text.is_some() == !lost
+    if text is .Some(s) { assert std.bytes.eq(bytes_of(x), bytes_of(sera_toml.decode<Gappy>(s)?)) }
+    // The formats with a null keep every one of them.
+    assert std.bytes.eq(bytes_of(x), bytes_of(sera_yaml.decode<Gappy>(sera_yaml.encode(x)?)?))
+    assert std.bytes.eq(bytes_of(x), bytes_of(sera_json.decode<Gappy>(sera_json.encode(x)?)?))
+}

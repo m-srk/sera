@@ -262,6 +262,9 @@ priv fn put_record(mut b: std.meta.Builder, s: std.meta.Schema, slots: Vec<Slot>
             quote { $(blob)(mut $out, $v) }
         } else if direct {
             quote { $model.write($v, mut $out) }
+        } else if slot.is_option && slot.field.default is std.meta.Default.Required {
+            let gap = std.meta.declared_use(s, "sera.internal.gap")?
+            quote { $(gap)($v, mut $out) }
         } else {
             quote { $model.put($v, mut $out) }
         }
@@ -322,20 +325,16 @@ priv fn take_record(mut b: std.meta.Builder, s: std.meta.Schema, slots: Vec<Slot
     } else {
         quote { $(unknown)(mut $c, $field_key, $strict, $inside)? }
     }
-    let chain = std.meta.let_expr(mut b, key_name, str_ty, quote { $(key_fn)(mut $c, $inside)? }, other)
-    if tag != "" {
-        let tag_key = std.meta.str_lit(mut b, tag)
-        chain = quote { if $(is_name)(mut $c, $tag_key) { $(skip)(mut $c)? } else { $chain } }
-    }
-    // Two chains over the fields. The first pass builds the plain one, which takes any field in any
-    // order. The second pass puts a chain in front of it that only asks for the field after the
-    // last one read, so input in the declared order costs one comparison per field, and not one
-    // for every field before it as well.
+    // One check for each field, and a check that matches ends the loop's turn. That keeps the body
+    // a flat list: nested checks would be as deep as the struct is wide, and Blood limits how deep
+    // an expression can go. The first pass only asks for the field after the last one read, so
+    // input in the declared order costs one comparison per field. The second pass takes any field
+    // in any order.
     let next_name = "next_".concat(mark)
     let next = std.meta.local(mut b, next_name)
+    let checks: Vec<std.meta.Expr> = []
     for pass in 0..2u64 {
-        for k in 0..slots.len() {
-            let i = slots.len() - 1 - k
+        for i in 0..slots.len() {
             if slots[i].skip || !(slots[i].flat is .No) { continue }
             let wire = std.meta.str_lit(mut b, slots[i].wire)
             let slot = std.meta.local(mut b, std.meta.numbered(slot_name, i))
@@ -356,13 +355,19 @@ priv fn take_record(mut b: std.meta.Builder, s: std.meta.Schema, slots: Vec<Slot
             }
             let after = std.meta.u64_lit(mut b, i + 1)
             if pass == 0 {
-                chain = quote { if $hit { $read; $next = $after } else { $chain } }
-            } else {
                 let this = std.meta.u64_lit(mut b, i)
-                chain = quote { if $next == $this && ($hit) { $read; $next = $after } else { $chain } }
+                checks.push(quote { if $next == $this && ($hit) { $read; $next = $after; continue } else { () } })
+            } else {
+                checks.push(quote { if $hit { $read; $next = $after; continue } else { () } })
             }
         }
     }
+    if tag != "" {
+        let tag_key = std.meta.str_lit(mut b, tag)
+        checks.push(quote { if $(is_name)(mut $c, $tag_key) { $(skip)(mut $c)?; continue } else { () } })
+    }
+    checks.push(std.meta.let_expr(mut b, key_name, str_ty, quote { $(key_fn)(mut $c, $inside)? }, other))
+    let chain = quote { ..$checks; }
     if merges {
         let no_extra = std.meta.declared_use(s, "sera.internal.no_extra")?
         let tape_ty = std.meta.named_ty(mut b, std.meta.declared_use(s, "sera.Tape")?)
@@ -418,9 +423,8 @@ priv fn take_record(mut b: std.meta.Builder, s: std.meta.Schema, slots: Vec<Slot
         } else {
             quote { $(finish)($c, move $slot, $wire, $inside)? }
         }
-        let name = std.meta.numbered("done_".concat(mark), i)
-        steps.push(std.meta.Step.Let { name: name.clone(), ty: slots[i].field.ty, value })
-        inits.push(std.meta.FieldInit { name: slots[i].field.name.clone(), value: std.meta.local(mut b, name) })
+        // Straight into the value that's built: a local for each field would nest twice as deep.
+        inits.push(std.meta.FieldInit { name: slots[i].field.name.clone(), value })
     }
     let target = s.target
     if computed.len() == 0 { return std.meta.seq(mut b, steps, build(mut b, target, variant, move inits)) }
@@ -532,9 +536,9 @@ priv fn enum_bodies(mut b: std.meta.Builder, s: std.meta.Schema, variants: Vec<s
     let arms: Vec<std.meta.MatchArm> = []
     let seen: Set<str> = Set.new()
     let unknown_tag = std.meta.local(mut b, "variant_tag")
-    let chain = quote { fail $(no_variant)($c, $unknown_tag, $tag_key) }
-    for k in 0..variants.len() {
-        let i = variants.len() - 1 - k
+    // One check for each variant. A check that matches returns, so they're a flat list too.
+    let checks: Vec<std.meta.Expr> = []
+    for i in 0..variants.len() {
         let v = variants[i]
         check_place(v.attrs, v.name, "a variant", ["rename", "alias"])?
         let wire = wire_name(v.attrs, v.name, case)?
@@ -588,8 +592,9 @@ priv fn enum_bodies(mut b: std.meta.Builder, s: std.meta.Schema, variants: Vec<s
         } else {
             make
         }
-        chain = quote { if $hit { $read } else { $chain } }
+        checks.push(quote { if $hit { return $read } else { () } })
     }
+    let chain = quote { ..$checks; fail $(no_variant)($c, $unknown_tag, $tag_key) }
     let str_ty = std.meta.push_ty(mut b, std.meta.TyNode.Str)
     let bool_ty = std.meta.push_ty(mut b, std.meta.TyNode.Bool)
     let steps: Vec<std.meta.Step> = []

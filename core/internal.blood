@@ -9,6 +9,14 @@ pub fn w_blob(mut out: sera.Writer, v: Vec<u8>) { out.bytes(v.view_of()) }
 pub fn w_whole<T: sera.Model>(x: T, mut out: sera.Writer) { sera.write_from_tokens(x, mut out) }
 pub fn w_tape(mut out: sera.Writer, tape: sera.Tape) { out.tape(tape) }
 pub fn name(mut out: sera.Tape, v: str) { out.put_text(v) }
+/// An `Option` field without a default. Its `.None` is read back the same from a null and from
+/// nothing at all, and the tape counts it as such.
+pub fn gap<T: sera.Model>(v: Option<T>, mut out: sera.Tape) {
+    match v {
+        .Some(inner) => sera.Model.put(inner, mut out),
+        .None => out.put_gap(),
+    }
+}
 pub fn blob(mut out: sera.Tape, v: Vec<u8>) { out.put_bytes(v.view_of()) }
 
 pub fn enter(mut c: sera.Cursor) fails { sera.Bad } { c.enter()? }

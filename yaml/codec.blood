@@ -175,6 +175,19 @@ pub fn decode<T: sera.Model>(text: str) -> T fails { yaml.Error, sera.Bad } {
     sera.from_tape<T>(move tape)?
 }
 
+/// A plain decimal integer that doesn't fit in 64 bits, as the nearest float. It's a number, so
+/// it must not end up as text: a float field takes it, and an integer field says it's out of range.
+priv fn wide_int(doc: yaml.Doc, node: yaml.NodeId, text: str) -> Option<f64> {
+    let from: u64 = if text.starts_with("-") || text.starts_with("+") { 1 } else { 0 }
+    if text.len() == from { return .None }
+    for i in from..text.len() {
+        let c = text.byte(i)
+        if c < '0' || c > '9' { return .None }
+    }
+    if !(doc.scalar_style(node) is .Plain) || doc.tag(node).is_some() { return .None }
+    (try std.num.parse_f64(text[(if text.starts_with("+") { 1 } else { 0 })..text.len()])).ok()
+}
+
 priv fn read(doc: yaml.Doc, id: yaml.NodeId, mut tape: sera.Tape, mut left: u64, depth: u64, copied: bool) fails { sera.Bad } {
     // An alias can sit inside the very list or map that it names.
     if depth > sera.MAX_DEPTH { fail sera.Bad { at: 0, expected: "less nesting" } }
@@ -211,7 +224,10 @@ priv fn read(doc: yaml.Doc, id: yaml.NodeId, mut tape: sera.Tape, mut left: u64,
             else if doc.as_u64(node) is .Some(v) { tape.put_u64(v) }
             else if doc.as_i64(node) is .Some(v) { tape.put_i64(v) }
             else if doc.as_f64(node) is .Some(v) { tape.put_f64(v) }
-            else if doc.as_str(node) is .Some(v) { tape.move_text(v) }
+            else if doc.as_str(node) is .Some(v) {
+                // Anything shorter fits in 64 bits, and was read as an integer above.
+                if v.len() >= 20 && wide_int(doc, node, v) is .Some(wide) { tape.put_f64(wide) } else { tape.move_text(v) }
+            }
             else { fail sera.Bad { at: 0, expected: "a plain value" } }
         },
     }

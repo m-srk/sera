@@ -34,6 +34,12 @@ Each is written from tokens where it stands, and what's around it is still writt
 
 Reading ignores unknown fields (unless `deny_unknown_fields` is set), and fails on repeated ones. A missing field gets its default, or `.None` if it's an `Option`, and otherwise fails.
 
+## Nulls that can be left out
+
+TOML has no null, so `sera_toml` leaves a `.None` out. That's only right if reading gives the `.None` back. A field with another default would get that default, and a map would lose the key.
+
+A deriver can't see what a default is, so the tape counts. The derive writes a `.None` in an `Option` field without a default with `Tape.put_gap`, because that field is read as `.None` when it's missing. If `sera_toml` leaves out more nulls than the tape counted, it reads back what it built and fails unless every `.None` is there again. A type without such nulls never pays for the check.
+
 ## Loose formats
 
 JSON can't tell binary data from a list of numbers, or `1` from `1.0`. TOML and YAML have similar gaps. Their readers use `Tape.loose()`. On a loose tape, a type that wants binary data takes a list of numbers, one that wants a float takes an integer, and an integer map key takes text. MessagePack and CBOR stay strict.
@@ -41,6 +47,8 @@ JSON can't tell binary data from a list of numbers, or `1` from `1.0`. TOML and 
 ## The derive
 
 `@derive(sera.Model)` (`core/derive.blood`) writes a map of the fields, and a loop that reads them back in any order. It refuses mistakes at compile time, such as two fields with one external name.
+
+The loop's body is a flat list: one check for each field, and a field that matches ends the turn. An enum is read the same way, with one check for each variant. Nested checks would be as deep as the type is wide, and Blood limits how deep an expression can go. `tests/wide_tests.blood` has a struct with 170 fields and an enum with 520 variants.
 
 A type with `flatten` fields sets aside the fields it doesn't know while it reads. Each merged field then takes what it knows from those. What nobody took is skipped, refused, or passed up if the type is itself being merged.
 
@@ -71,6 +79,9 @@ What has to hold for every value and every input. Unless it says otherwise, each
 | 19 | YAML aliases can't add more than 100,000 values | Example in `config_tests` |
 | 20 | The derive refuses options that can't work, such as two fields with one external name | By hand: a test can't contain code that doesn't compile |
 | 21 | MessagePack and CBOR written without the tape are the bytes that the tokens give | `tests/direct_tests.blood` |
+| 22 | In YAML, text that any YAML reader could take for a number, a date, a bool or a null is quoted, and comes back as text | I |
+| 23 | A YAML number is never read as text. A plain integer too wide for 64 bits is a float | I |
+| 24 | TOML leaves a `.None` out only if reading gives it back, and fails otherwise | I |
 
 **Exceptions:**
 

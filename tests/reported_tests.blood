@@ -1,0 +1,101 @@
+/// Cases that people reported against Blood's own derives and format packages. Sera has to get
+/// them right too. Each one names the Blood issue it comes from.
+namespace sera_tests
+
+// blood#12462: `tag` on an enum that contains itself.
+@derive(sera.Model)
+@sera.Model(tag: "t")
+pub enum Sum { Num { v: i64 }, Add { l: Box<Sum>, r: Box<Sum> }, All { of: Vec<Sum> } }
+
+priv fn sum() -> Sum {
+    Sum.Add { l: Box.new(Sum.Num { v: 1 }), r: Box.new(Sum.All { of: [Sum.Num { v: 2 }, Sum.All { of: [] }] }) }
+}
+
+test "a tagged enum that contains itself works in every format" {
+    let text = sera_json.encode(sum())?
+    assert text == "{\"t\":\"Add\",\"l\":{\"t\":\"Num\",\"v\":1},\"r\":{\"t\":\"All\",\"of\":[{\"t\":\"Num\",\"v\":2},{\"t\":\"All\",\"of\":[]}]}}"
+    let c = sera_cbor.encode(sum())
+    assert std.bytes.eq(c, sera_cbor.encode(sera_json.decode<Sum>(text)?))
+    assert std.bytes.eq(c, sera_cbor.encode(sera_msgpack.decode<Sum>(sera_msgpack.encode(sum())?)?))
+    assert std.bytes.eq(c, sera_cbor.encode(sera_toml.decode<Sum>(sera_toml.encode(sum())?)?))
+    assert std.bytes.eq(c, sera_cbor.encode(sera_yaml.decode<Sum>(sera_yaml.encode(sum())?)?))
+}
+
+// blood#5662: fields named after keywords, and private fields.
+@derive(sera.Model)
+pub struct Words { pub r#type: str, pub r#match: u8, hidden: u8 = 3 }
+
+test "fields named after keywords, and private fields, work" {
+    let w = sera_json.decode<Words>("{\"match\":1,\"type\":\"a\"}")?
+    assert sera_json.encode(w)? == "{\"type\":\"a\",\"match\":1,\"hidden\":3}"
+    assert sera_json.encode(sera_yaml.decode<Words>("{type: b, match: 2, hidden: 9}")?)? == "{\"type\":\"b\",\"match\":2,\"hidden\":9}"
+}
+
+// blood#7638: `$` in a name. In an attribute, `$$` is one `$`.
+@derive(sera.Model)
+pub struct OddNames { @sera.Model(rename: "$$schema") pub schema: str, @sera.Model(rename: "a b\"c\\d") pub quoted: u8, @sera.Model(rename: "é.ü") pub dotted: bool }
+
+test "any text can be a field's name, in every format" {
+    let x = OddNames { schema: "s", quoted: 1, dotted: true }
+    let text = sera_json.encode(x)?
+    assert text == "{\"$$schema\":\"s\",\"a b\\\"c\\\\d\":1,\"é.ü\":true}"
+    assert sera_json.encode(sera_json.decode<OddNames>(text)?)? == text
+    assert sera_json.encode(sera_toml.decode<OddNames>(sera_toml.encode(x)?)?)? == text
+    assert sera_json.encode(sera_yaml.decode<OddNames>(sera_yaml.encode(x)?)?)? == text
+    assert sera_json.encode(sera_cbor.decode<OddNames>(sera_cbor.encode(x))?)? == text
+    assert sera_json.encode(sera_msgpack.decode<OddNames>(sera_msgpack.encode(x)?)?)? == text
+}
+
+// blood#968 and blood#8502: a type parameter with a bound, and one with a default.
+@derive(sera.Model)
+pub struct Both<T: Copy> { pub a: T, pub b: T }
+@derive(sera.Model)
+pub struct Boxed<T = u64> { pub v: T }
+@derive(sera.Model)
+pub struct Holds { pub both: Both<u8>, pub boxed: Boxed, pub list: Vec<Both<bool>> }
+
+test "type parameters can have a bound or a default" {
+    let x = Holds { both: Both { a: 1, b: 2 }, boxed: Boxed { v: 5 }, list: [Both { a: true, b: false }] }
+    let text = sera_json.encode(x)?
+    assert text == "{\"both\":{\"a\":1,\"b\":2},\"boxed\":{\"v\":5},\"list\":[{\"a\":true,\"b\":false}]}"
+    assert sera_json.encode(sera_cbor.decode<Holds>(sera_cbor.encode(sera_json.decode<Holds>(text)?))?)? == text
+}
+
+// blood#9095 and blood#10140: an empty value next to a default that isn't empty.
+@derive(sera.Model)
+pub struct Filled {
+    @sera.Model(omit_empty) pub tags: Vec<str> = ["default"]
+    @sera.Model(omit_empty) pub owner: Option<str> = .Some("root")
+    pub list: Vec<str> = ["default"]
+    pub name: str = "anon"
+}
+
+test "an empty value comes back empty, whatever the default is" {
+    let x = Filled { tags: [], owner: .None, list: [], name: "" }
+    let text = sera_json.encode(x)?
+    assert text == "{\"list\":[],\"name\":\"\"}"
+    assert sera_json.encode(sera_json.decode<Filled>(text)?)? == text
+    assert sera_json.encode(sera_msgpack.decode<Filled>(sera_msgpack.encode(x)?)?)? == text
+    assert sera_json.encode(sera_cbor.decode<Filled>(sera_cbor.encode(x))?)? == text
+    assert sera_json.encode(sera_toml.decode<Filled>(sera_toml.encode(x)?)?)? == text
+    assert sera_json.encode(sera_yaml.decode<Filled>(sera_yaml.encode(x)?)?)? == text
+    // And a missing one is the default, unless the field has `omit_empty`.
+    assert sera_json.encode(sera_json.decode<Filled>("{}")?)? == "{\"list\":[\"default\"],\"name\":\"anon\"}"
+}
+
+// blood#10569: many list fields in one struct.
+@derive(sera.Model)
+pub struct Lists {
+    pub a0: Vec<str> = [], pub a1: Vec<str> = [], pub a2: Vec<str> = [], pub a3: Vec<str> = [], pub a4: Vec<str> = [], pub a5: Vec<str> = []
+    pub a6: Vec<str> = [], pub a7: Vec<str> = [], pub a8: Vec<str> = [], pub a9: Vec<str> = [], pub b0: Vec<str> = [], pub b1: Vec<str> = []
+    pub b2: Vec<str> = [], pub b3: Vec<str> = [], pub b4: Vec<str> = [], pub b5: Vec<str> = [], pub b6: Vec<str> = [], pub b7: Vec<str> = []
+    pub b8: Vec<str> = [], pub b9: Vec<str> = [], pub c0: Vec<str> = [], pub c1: Vec<str> = [], pub c2: Vec<str> = [], pub c3: Vec<str> = []
+    pub c4: Vec<str> = [], pub c5: Vec<str> = [], pub c6: Vec<str> = [], pub c7: Vec<str> = [], pub c8: Vec<str> = [], pub c9: Vec<str> = []
+    pub d0: Vec<str> = [], pub d1: Vec<str> = [], pub d2: Vec<str> = [], pub d3: Vec<str> = [], pub d4: Vec<str> = [], pub d5: Vec<str> = []
+}
+
+test "a struct can have many list fields" {
+    let x = sera_json.decode<Lists>("{\"d5\":[\"z\"],\"a0\":[\"a\",\"b\"]}")?
+    let back = sera_cbor.decode<Lists>(sera_cbor.encode(x))?
+    assert back.a0.len() == 2 && back.d5[0] == "z" && back.c3.len() == 0
+}
