@@ -94,3 +94,17 @@ test "an enum with 520 variants works" {
     let none: Option<Many> = try sera_json.decode<Many>("\"V520\"")
     assert none is .None
 }
+
+@derive(sera.Model)
+pub struct Empty {}
+
+@derive(sera.Model, Eq)
+pub enum Single { Only }
+
+test "a struct without fields and an enum with one variant work" {
+    assert sera_json.encode(Empty {})? == "{}" && sera_toml.encode(Empty {})? == ""
+    assert sera_json.encode(sera_json.decode<Empty>("{\"x\":[1]}")?)? == "{}"
+    assert sera_cbor.decode<Single>(sera_cbor.encode(Single.Only))? == Single.Only
+    let none: Option<Single> = try sera_json.decode<Single>("\"Other\"")
+    assert none is .None
+}

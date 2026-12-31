@@ -175,17 +175,49 @@ pub fn decode<T: sera.Model>(text: str) -> T fails { yaml.Error, sera.Bad } {
     sera.from_tape<T>(move tape)?
 }
 
-/// A plain decimal integer that doesn't fit in 64 bits, as the nearest float. It's a number, so
-/// it must not end up as text: a float field takes it, and an integer field says it's out of range.
+/// A plain integer that doesn't fit in 64 bits, as the nearest float. It's a number, so it must
+/// not end up as text: a float field takes it, and an integer field says it's out of range.
 priv fn wide_int(doc: yaml.Doc, node: yaml.NodeId, text: str) -> Option<f64> {
-    let from: u64 = if text.starts_with("-") || text.starts_with("+") { 1 } else { 0 }
+    let hex = text.starts_with("0x")
+    let from: u64 = if hex || text.starts_with("0o") { 2 } else if text.starts_with("-") || text.starts_with("+") { 1 } else { 0 }
     if text.len() == from { return .None }
     for i in from..text.len() {
         let c = text.byte(i)
-        if c < '0' || c > '9' { return .None }
+        let digit = if from < 2 { c >= '0' && c <= '9' } else if hex { digit_of(c) < 16 } else { c >= '0' && c <= '7' }
+        if !digit { return .None }
     }
     if !(doc.scalar_style(node) is .Plain) || doc.tag(node).is_some() { return .None }
+    if from == 2 { return .Some(wide_bits(text, if hex { 4 } else { 3 })) }
     (try std.num.parse_f64(text[(if text.starts_with("+") { 1 } else { 0 })..text.len()])).ok()
+}
+
+/// The value of a hex digit, or 16.
+priv fn digit_of(c: u8) -> u64 {
+    if c >= '0' && c <= '9' { (c - '0').to_u64() }
+    else if c >= 'a' && c <= 'f' { (c - 'a').to_u64() + 10 }
+    else if c >= 'A' && c <= 'F' { (c - 'A').to_u64() + 10 }
+    else { 16 }
+}
+
+/// `0x..` or `0o..` of any length, with `bits` to a digit. Keeps the highest bits that fit in a
+/// `u64`, and whether any lower one is set, so the float is rounded once and correctly.
+priv fn wide_bits(text: str, bits: u64) -> f64 {
+    let top: u64 = 0
+    let dropped: u64 = 0
+    let sticky = false
+    for i in 2..text.len() {
+        let d = digit_of(text.byte(i))
+        if top >> (64 - bits) == 0 { top = (top << bits) | d } else {
+            dropped += bits
+            if d != 0 { sticky = true }
+        }
+    }
+    let v = (if sticky { top | 1 } else { top }).to_f64()
+    for _ in 0..dropped {
+        if !v.is_finite() { break }
+        v *= 2.0
+    }
+    v
 }
 
 priv fn read(doc: yaml.Doc, id: yaml.NodeId, mut tape: sera.Tape, mut left: u64, depth: u64, copied: bool) fails { sera.Bad } {
@@ -226,7 +258,7 @@ priv fn read(doc: yaml.Doc, id: yaml.NodeId, mut tape: sera.Tape, mut left: u64,
             else if doc.as_f64(node) is .Some(v) { tape.put_f64(v) }
             else if doc.as_str(node) is .Some(v) {
                 // Anything shorter fits in 64 bits, and was read as an integer above.
-                if v.len() >= 20 && wide_int(doc, node, v) is .Some(wide) { tape.put_f64(wide) } else { tape.move_text(v) }
+                if v.len() >= 19 && wide_int(doc, node, v) is .Some(wide) { tape.put_f64(wide) } else { tape.move_text(v) }
             }
             else { fail sera.Bad { at: 0, expected: "a plain value" } }
         },
