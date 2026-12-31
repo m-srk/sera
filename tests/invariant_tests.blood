@@ -498,6 +498,24 @@ test "invariant 23: a YAML number is never read as text" (_seed: u64, mut t: std
     assert yaml_says<Vec<i64>>("[$wide]") == "[0]: expected a signed integer in range, found a float"
     let float = sera_yaml.decode<Vec<f64>>("[$wide]")?
     assert float[0] == (std.num.parse_f64(if sign == "+" { digits.clone() } else { wide.clone() }) ?? 0.0) && float[0].abs() >= 1.0e20
+    // The same in hex and in octal, which have no sign. This one is 2 to the power of 64 or more,
+    // and every bit below the first 53 is zero, so the float is exact.
+    let zeros = t.uint_span(0, 30)
+    let first = t.uint_span(1, 15)
+    let hex = "0x${"0123456789abcdef"[first..first + 1]}"
+    for _ in 0..(16 + zeros) { hex.push("0") }
+    let octal = "0o${t.uint_span(2, 7)}"
+    for _ in 0..(21 + zeros) { octal.push("0") }
+    for (number, digit, bits) in [(hex.clone(), hex.byte(2), 4u64), (octal.clone(), octal.byte(2), 3u64)] {
+        assert yaml_says<Vec<str>>("[$number]") == "[0]: expected text, found a float"
+        assert yaml_says<Vec<u64>>("[$number]") == "[0]: expected an unsigned integer in range, found a float"
+        let want = (if digit <= '9' { digit - '0' } else { digit - 'a' + 10 }).to_f64()
+        for _ in 0..((number.len() - 3) * bits) { want *= 2.0 }
+        assert sera_yaml.decode<Vec<f64>>("[$number]")?[0] == want
+        assert sera_yaml.decode<Vec<str>>("[\"$number\"]")? == [number.clone()]
+    }
+    // A hex number that rounds: 2^64 + 1 is 2^64, and 2^64 + 2^11 + 1 is the next float up.
+    assert sera_yaml.decode<Vec<f64>>("[0x10000000000000001, 0x10000000000000801]")? == [18446744073709551616.0, 18446744073709555712.0]
     // In quotes or with a tag, it's the text it was.
     assert sera_yaml.decode<Vec<str>>("[\"$wide\", '$wide', !!str $wide]")? == [wide.clone(), wide.clone(), wide.clone()]
     // One that fits is still exact.
