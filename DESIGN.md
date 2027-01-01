@@ -52,6 +52,20 @@ The loop's body is a flat list: one check for each field, and a field that match
 
 A type with `flatten` fields sets aside the fields it doesn't know while it reads. Each merged field then takes what it knows from those. What nobody took is skipped, refused, or passed up if the type is itself being merged.
 
+## Rules (prototype)
+
+A field can have limits: `min` and `max` on a number, `min_len` and `max_len` on text, and `min_items` and `max_items` on a `Vec`. They also go on an `Option` of one of these.
+
+The check looks at the next token before the field is read, so one check covers all five formats, and the failure points at that token. Null and a token of another kind pass it, and reading then gives `.None` or the usual failure. A type without limits gets the same code as before.
+
+What it doesn't do:
+
+- **Rules run only when reading.** Writing a value that breaks one works, and reading it back fails. So invariant 1 holds only for values that keep their rules.
+- **A default isn't checked.** A missing field gets its default, even one that breaks the field's own rule.
+- **The check doesn't know the field's type.** An integer field that's given `9.5` is told about its range if `9.5` is outside it, and that it needs an integer if not.
+
+A field with limits is read by one call, such as `sera.internal.fill_number`, which refuses a repeat, checks and reads. As three calls in the derived code, a struct with 75 such fields took 72 seconds to compile instead of 12.
+
 ## Invariants
 
 What has to hold for every value and every input. Unless it says otherwise, each one has a property test: `P` is `tests/property_tests.blood`, `I` is `tests/invariant_tests.blood`, where the test's name starts with the number.
