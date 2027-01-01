@@ -1,1 +1,1 @@
-Workspace { members: ["core", "msgpack", "cbor", "json", "toml", "yaml", "bench", "tests", "perf"], toolchain: "0.0.27" }
+Workspace { members: ["core", "msgpack", "cbor", "json", "toml", "yaml", "bench", "tests", "perf"], toolchain: "0.0.30" }

@@ -8,7 +8,7 @@
 
 [![CI](https://github.com/m-srk/sera/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/m-srk/sera/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/m-srk/sera?color=b3261e)](https://github.com/m-srk/sera/releases/latest)
-[![Blood 0.0.27](https://img.shields.io/badge/Blood-0.0.27-b3261e)](https://github.com/anomalyco/blood)
+[![Blood 0.0.30](https://img.shields.io/badge/Blood-0.0.30-b3261e)](https://github.com/anomalyco/blood)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
 [Quick start](#quick-start) · [Options](#options) · [Errors](#errors) · [Limits](#limits) · [Design](DESIGN.md) · [Planned](#planned) · [Roadmap](ROADMAP.md)
@@ -34,7 +34,7 @@
 
 ## Quick start
 
-You need [Blood](https://github.com/anomalyco/blood) 0.0.27. In a new folder, save this as `package.blood`, with only the formats you want:
+You need [Blood](https://github.com/anomalyco/blood) 0.0.30. In a new folder, save this as `package.blood`, with only the formats you want:
 
 ```blood
 Package {
@@ -42,15 +42,17 @@ Package {
     version: "0.1.0"
     caps: []
     deps: [
-        Dep { name: "sera", source: .Git { url: "https://github.com/m-srk/sera", tag: "v0.3.0", path: "core" } }
-        Dep { name: "sera_json", source: .Git { url: "https://github.com/m-srk/sera", tag: "v0.3.0", path: "json" } }
-        Dep { name: "sera_toml", source: .Git { url: "https://github.com/m-srk/sera", tag: "v0.3.0", path: "toml" } }
-        Dep { name: "sera_yaml", source: .Git { url: "https://github.com/m-srk/sera", tag: "v0.3.0", path: "yaml" } }
-        Dep { name: "sera_msgpack", source: .Git { url: "https://github.com/m-srk/sera", tag: "v0.3.0", path: "msgpack" } }
-        Dep { name: "sera_cbor", source: .Git { url: "https://github.com/m-srk/sera", tag: "v0.3.0", path: "cbor" } }
+        Dep { name: "sera", source: .Git { url: "https://github.com/m-srk/sera", branch: "main", path: "core" } }
+        Dep { name: "sera_json", source: .Git { url: "https://github.com/m-srk/sera", branch: "main", path: "json" } }
+        Dep { name: "sera_toml", source: .Git { url: "https://github.com/m-srk/sera", branch: "main", path: "toml" } }
+        Dep { name: "sera_yaml", source: .Git { url: "https://github.com/m-srk/sera", branch: "main", path: "yaml" } }
+        Dep { name: "sera_msgpack", source: .Git { url: "https://github.com/m-srk/sera", branch: "main", path: "msgpack" } }
+        Dep { name: "sera_cbor", source: .Git { url: "https://github.com/m-srk/sera", branch: "main", path: "cbor" } }
     ]
 }
 ```
+
+The latest release, v0.3.0, needs a Blood version before 0.0.29, so these lines use `main`, which can change at any time.
 
 And this as `server_tests.blood`:
 
