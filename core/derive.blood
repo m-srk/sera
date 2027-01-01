@@ -4,7 +4,7 @@ namespace sera
 /// Options in `@sera.Model(..)`. Where each one goes:
 ///
 /// - **Field:** `rename`, `alias`, `bytes`, `skip`, `omit_empty`, `flatten`, `put`, `take`,
-///   `min`, `max`
+///   `min`, `max`, `min_len`, `max_len`, `min_items`, `max_items`
 /// - **Variant:** `rename`, `alias`
 /// - **Struct:** `rename_all`, `deny_unknown_fields`
 /// - **Enum:** `rename_all`, `rename_all_fields`, `tag`, `deny_unknown_fields`
@@ -45,6 +45,12 @@ pub struct Attrs {
     /// Limits on an integer, a float, or an `Option` of one, both inclusive. Checked when reading.
     pub min: i64 = 0
     pub max: i64 = 0
+    /// Limits on the number of characters in a `str`, or an `Option` of one.
+    pub min_len: u64 = 0
+    pub max_len: u64 = 0
+    /// Limits on the number of items in a `Vec`, or an `Option` of one.
+    pub min_items: u64 = 0
+    pub max_items: u64 = 0
 }
 
 @derive(Copy)
@@ -56,7 +62,7 @@ priv enum Flat { No, Record, Rest }
 
 /// What the limits on a field are about.
 @derive(Copy)
-priv enum Limit { No, Number }
+priv enum Limit { No, Number, Text, Items }
 
 /// The limits on a field. `min` and `max` mean nothing unless `has_min` and `has_max` are set.
 @derive(Copy)
@@ -152,25 +158,57 @@ const EXACT: i64 = 9007199254740992
 
 /// The limits in a field's options, refusing ones that don't fit its type.
 priv fn rule_of(s: std.meta.Schema, f: std.meta.Field) -> Rule fails { std.meta.Refused } {
-    let has_min = std.meta.has_attr(f.attrs, "min")?
-    let has_max = std.meta.has_attr(f.attrs, "max")?
-    if !has_min && !has_max { return no_rule() }
-    let min = std.meta.attr_int(f.attrs, "min", 0)?
-    let max = std.meta.attr_int(f.attrs, "max", 0)?
-    // The rules of an `Option` are about the value in it.
-    let ty = if std.meta.instance_item(s, f.ty, "std.Option") is .Some(item) { item } else { f.ty }
-    match std.meta.ty_node(s, ty) {
-        std.meta.TyNode.Scalar { kind: std.meta.Scalar.F32 | std.meta.Scalar.F64 } => {
-            if (has_min && (min < -EXACT || min > EXACT)) || (has_max && (max < -EXACT || max > EXACT)) {
+    let rule = no_rule()
+    for kind in [Limit.Number, Limit.Text, Limit.Items] {
+        let (low, high) = limit_names(kind)
+        let has_min = std.meta.has_attr(f.attrs, low)?
+        let has_max = std.meta.has_attr(f.attrs, high)?
+        if !has_min && !has_max { continue }
+        let min = std.meta.attr_int(f.attrs, low, 0)?
+        let max = std.meta.attr_int(f.attrs, high, 0)?
+        check_limit_type(s, f, kind)?
+        if kind is .Number {
+            if is_float(s, limited_ty(s, f)) && (min < -EXACT || min > EXACT || max < -EXACT || max > EXACT) {
                 fail refuse(f.name, "on a float, `min` and `max` must be from -${EXACT} to ${EXACT}, where whole numbers are exact")
             }
-        },
-        std.meta.TyNode.Scalar { kind: std.meta.Scalar.F16 | std.meta.Scalar.Bool } => fail refuse(f.name, "`min` and `max` need an integer, `f32` or `f64` field, or an `Option` of one"),
-        std.meta.TyNode.Scalar { .. } => {},
-        _ => fail refuse(f.name, "`min` and `max` need an integer, `f32` or `f64` field, or an `Option` of one"),
+        }
+        if has_min && has_max && min > max { fail refuse(f.name, "`${low}` is above `${high}`") }
+        // Each kind needs another type, so a field that gets here twice was refused above.
+        rule = Rule { limit: kind, has_min, min, has_max, max }
     }
-    if has_min && has_max && min > max { fail refuse(f.name, "`min` is above `max`") }
-    Rule { limit: .Number, has_min, min, has_max, max }
+    rule
+}
+
+priv fn limit_names(kind: Limit) -> (str, str) {
+    match kind {
+        .Text => ("min_len", "max_len"),
+        .Items => ("min_items", "max_items"),
+        _ => ("min", "max"),
+    }
+}
+
+/// The type that a field's limits are about: for an `Option`, the one in it.
+priv fn limited_ty(s: std.meta.Schema, f: std.meta.Field) -> std.meta.Ty {
+    if std.meta.instance_item(s, f.ty, "std.Option") is .Some(item) { item } else { f.ty }
+}
+
+priv fn is_float(s: std.meta.Schema, ty: std.meta.Ty) -> bool {
+    std.meta.ty_node(s, ty) is std.meta.TyNode.Scalar { kind: std.meta.Scalar.F32 | std.meta.Scalar.F64 }
+}
+
+priv fn check_limit_type(s: std.meta.Schema, f: std.meta.Field, kind: Limit) fails { std.meta.Refused } {
+    let ty = limited_ty(s, f)
+    let (fits, want) = match kind {
+        .Text => (std.meta.is_str(s, ty), "a `str` field, or an `Option` of one"),
+        .Items => (std.meta.is_instance(s, ty, "std.Vec", 1), "a `Vec` field, or an `Option` of one"),
+        _ => (match std.meta.ty_node(s, ty) {
+            std.meta.TyNode.Scalar { kind: std.meta.Scalar.F16 | std.meta.Scalar.Bool } => false,
+            std.meta.TyNode.Scalar { .. } => true,
+            _ => false,
+        }, "an integer, `f32` or `f64` field, or an `Option` of one"),
+    }
+    let (low, high) = limit_names(kind)
+    if !fits { fail refuse(f.name, "`${low}` and `${high}` need ${want}") }
 }
 
 /// Adds a name that reading accepts, refusing one that's taken.
@@ -184,7 +222,7 @@ priv fn slots_of(s: std.meta.Schema, fields: Vec<std.meta.Field>, case: str, tag
     if tag != "" { seen.insert(tag.clone()) }
     let has_rest = false
     for f in fields {
-        check_place(f.attrs, f.name, "a field", ["rename", "alias", "bytes", "skip", "omit_empty", "flatten", "put", "take", "min", "max"])?
+        check_place(f.attrs, f.name, "a field", ["rename", "alias", "bytes", "skip", "omit_empty", "flatten", "put", "take", "min", "max", "min_len", "max_len", "min_items", "max_items"])?
         let kind = empty_kind(s, f.ty)
         let is_option = kind is .Opt
         let skip = std.meta.attr_bool(f.attrs, "skip")?
@@ -226,6 +264,9 @@ priv fn slots_of(s: std.meta.Schema, fields: Vec<std.meta.Field>, case: str, tag
         let omit: Empty = if std.meta.attr_bool(f.attrs, "omit_empty")? { kind } else { .No }
         if std.meta.attr_bool(f.attrs, "omit_empty")? {
             if omit is .No { fail refuse(f.name, "`omit_empty` needs an `Option`, `str`, `Vec` or `Map` field") }
+            if (rule.limit is .Text || rule.limit is .Items) && !is_option && rule.min > 0 {
+                fail refuse(f.name, "`omit_empty` would leave out a value that `min_len` or `min_items` forbids, and reading would accept it")
+            }
             if f.default is std.meta.Default.Literal { value } && !(value is std.meta.Literal.Str { value: "" }) {
                 fail refuse(f.name, "`omit_empty` would turn an empty value into this default when it's read back")
             }
@@ -501,9 +542,17 @@ priv fn take_record(mut b: std.meta.Builder, s: std.meta.Schema, slots: Vec<Slot
 priv fn check_rule(mut b: std.meta.Builder, s: std.meta.Schema, rule: Rule, c: std.meta.Expr, wire: std.meta.Expr, inside: std.meta.Expr) -> std.meta.Expr fails { std.meta.Refused } {
     let has_min = std.meta.bool_lit(mut b, rule.has_min)
     let has_max = std.meta.bool_lit(mut b, rule.has_max)
-    let check = std.meta.declared_use(s, "sera.internal.check_number")?
-    let min = std.meta.push_expr(mut b, std.meta.ExprNode.LitI64 { value: rule.min })
-    let max = std.meta.push_expr(mut b, std.meta.ExprNode.LitI64 { value: rule.max })
+    let check = std.meta.declared_use(s, match rule.limit {
+        .Text => "sera.internal.check_text",
+        .Items => "sera.internal.check_items",
+        _ => "sera.internal.check_number",
+    })?
+    let (min, max) = if rule.limit is .Number {
+        (std.meta.push_expr(mut b, std.meta.ExprNode.LitI64 { value: rule.min }), std.meta.push_expr(mut b, std.meta.ExprNode.LitI64 { value: rule.max }))
+    } else {
+        // Never negative: they're `u64` in `Attrs`, which Blood checks.
+        (std.meta.u64_lit(mut b, rule.min.to_u64()), std.meta.u64_lit(mut b, rule.max.to_u64()))
+    }
     quote { $(check)($c, $has_min, $min, $has_max, $max, $wire, $inside)? }
 }
 

@@ -1,13 +1,13 @@
-/// Limits on a field (`min`, `max`), checked while reading. A value that breaks one is written with
+/// Limits on a field (`min`, `max_len` and so on), checked while reading. A value that breaks one is written with
 /// a twin type that has the same fields and no rules, so every format gets the same bad value.
 namespace sera_tests
 
 @derive(sera.Model)
 pub struct Task {
-    pub title: str
+    @sera.Model(min_len: 1, max_len: 80) pub title: str
     @sera.Model(min: 1, max: 5) pub priority: Option<u8>
     @sera.Model(min: -40, max: 60) pub degrees: f64
-    pub tags: Vec<str>
+    @sera.Model(min_items: 1, max_items: 3) pub tags: Vec<str>
 }
 
 /// `Task` without the rules.
@@ -31,6 +31,13 @@ priv fn why_all(x: TaskRaw) -> Vec<str> { why_each<TaskRaw, Task>(x) }
 priv fn raw_task() -> TaskRaw { TaskRaw { title: "t", priority: .Some(3), degrees: 20.5, tags: ["a"] } }
 priv fn raw_with_priority(v: u8) -> TaskRaw { let t = raw_task(); t.priority = .Some(v); t }
 priv fn raw_with_degrees(v: f64) -> TaskRaw { let t = raw_task(); t.degrees = v; t }
+priv fn raw_with_title(v: str) -> TaskRaw { let t = raw_task(); t.title = v.clone(); t }
+priv fn raw_with_tags(n: u64) -> TaskRaw {
+    let t = raw_task()
+    t.tags = []
+    for i in 0..n { t.tags.push("tag $i") }
+    t
+}
 
 test "rules: a number out of range gives the same message in every format" {
     assert why_all(raw_task()).len() == 5
@@ -57,4 +64,40 @@ test "rules: a range can have one end" {
     for why in why_each<OneSidedRaw, OneSided>(OneSidedRaw { low: -3, high: 5 }) { assert why == "low: expected a number of at least 1, found -3" }
     for why in why_each<OneSidedRaw, OneSided>(OneSidedRaw { low: 1, high: 9 }) { assert why == "high: expected a number of at most 5, found 9" }
     for why in why_each<OneSidedRaw, OneSided>(OneSidedRaw { low: 1, high: -9 }) { assert why == "ok" }
+}
+
+test "rules: text has a length" {
+    for why in why_all(raw_with_title("")) { assert why == "title: expected text of 1 to 80 characters, found 0 characters" }
+    for why in why_all(raw_with_title(repeat("x", 81))) { assert why == "title: expected text of 1 to 80 characters, found 81 characters" }
+    for why in why_all(raw_with_title("x")) { assert why == "ok" }
+    for why in why_all(raw_with_title(repeat("x", 80))) { assert why == "ok" }
+}
+
+test "rules: a list has a length" {
+    for why in why_all(raw_with_tags(0)) { assert why == "tags: expected a list of 1 to 3 items, found 0 items" }
+    for why in why_all(raw_with_tags(4)) { assert why == "tags: expected a list of 1 to 3 items, found 4 items" }
+    for why in why_all(raw_with_tags(1)) { assert why == "ok" }
+    for why in why_all(raw_with_tags(3)) { assert why == "ok" }
+}
+
+@derive(sera.Model)
+pub struct OneSidedLen {
+    @sera.Model(min_len: 3) pub long: Option<str>
+    @sera.Model(max_len: 1) pub short: str
+    @sera.Model(min_items: 2) pub many: Vec<u8>
+    @sera.Model(max_items: 1) pub few: Option<Vec<u8>>
+}
+@derive(sera.Model)
+pub struct OneSidedLenRaw { pub long: Option<str>, pub short: str, pub many: Vec<u8>, pub few: Option<Vec<u8>> }
+
+priv fn one_sided(long: str, short: str, many: Vec<u8>, few: Vec<u8>) -> Vec<str> {
+    why_each<OneSidedLenRaw, OneSidedLen>(OneSidedLenRaw { long: .Some(long.clone()), short: short.clone(), many: many.clone(), few: .Some(few.clone()) })
+}
+
+test "rules: a length can have one end, and one is singular" {
+    for why in one_sided("abc", "a", [1, 2], [1]) { assert why == "ok" }
+    for why in one_sided("a", "a", [1, 2], [1]) { assert why == "long: expected text of at least 3 characters, found 1 character" }
+    for why in one_sided("abc", "ab", [1, 2], [1]) { assert why == "short: expected text of at most 1 character, found 2 characters" }
+    for why in one_sided("abc", "a", [1], [1]) { assert why == "many: expected a list of at least 2 items, found 1 item" }
+    for why in one_sided("abc", "a", [1, 2], [1, 2]) { assert why == "few: expected a list of at most 1 item, found 2 items" }
 }
