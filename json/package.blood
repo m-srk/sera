@@ -1,7 +1,7 @@
 /// `sera_json`: connects `sera.Model` types to the JSON reader in Blood's standard library.
 Package {
     name: "sera_json"
-    version: "0.3.0"
+    version: "0.4.0"
     caps: []
     deps: [
         Dep { name: "sera" }

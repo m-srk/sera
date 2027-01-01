@@ -1,7 +1,7 @@
 /// `sera_toml`: connects `sera.Model` types to Blood's own `toml` package.
 Package {
     name: "sera_toml"
-    version: "0.3.0"
+    version: "0.4.0"
     caps: []
     deps: [
         Dep { name: "sera" }

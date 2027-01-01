@@ -1,7 +1,7 @@
 /// The program behind the speed check. Run with `sh .github/perf_check.sh`.
 Package {
     name: "sera_perf"
-    version: "0.3.0"
+    version: "0.4.0"
     caps: [.Env]
     entry: "main.blood"
     deps: [
