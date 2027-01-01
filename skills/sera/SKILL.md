@@ -18,12 +18,10 @@ Sera is for [Blood](https://github.com/anomalyco/blood) 0.0.30, the programming 
 Add `sera` and the formats you need to `deps` in `package.blood`, then run `blood pkg lock`. The folders are `core`, `json`, `toml`, `yaml`, `msgpack` and `cbor`.
 
 ```blood
-Dep { name: "sera", source: .Git { url: "https://github.com/m-srk/sera", branch: "main", path: "core" } }
-Dep { name: "sera_json", source: .Git { url: "https://github.com/m-srk/sera", branch: "main", path: "json" } }
-Dep { name: "sera_toml", source: .Git { url: "https://github.com/m-srk/sera", branch: "main", path: "toml" } }
+Dep { name: "sera", source: .Git { url: "https://github.com/m-srk/sera", tag: "v0.4.0", path: "core" } }
+Dep { name: "sera_json", source: .Git { url: "https://github.com/m-srk/sera", tag: "v0.4.0", path: "json" } }
+Dep { name: "sera_toml", source: .Git { url: "https://github.com/m-srk/sera", tag: "v0.4.0", path: "toml" } }
 ```
-
-The latest release, v0.3.0, needs a Blood version before 0.0.29, so these lines use `main`, which can change at any time.
 
 Code that names a format's own error, such as `toml.Error` below, also needs that package in `deps`:
 

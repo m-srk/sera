@@ -1,7 +1,7 @@
 /// `sera`: describe a type once, read and write it in any format. No host access.
 Package {
     name: "sera"
-    version: "0.3.0"
+    version: "0.4.0"
     caps: []
     deps: [
         // Their writers, for writing without the list of tokens.

@@ -1,7 +1,7 @@
 /// Sera against code written for one format. Run with `blood bench bench`.
 Package {
     name: "sera_bench"
-    version: "0.3.0"
+    version: "0.4.0"
     caps: []
     deps: [
         Dep { name: "sera" }

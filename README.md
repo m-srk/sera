@@ -42,17 +42,15 @@ Package {
     version: "0.1.0"
     caps: []
     deps: [
-        Dep { name: "sera", source: .Git { url: "https://github.com/m-srk/sera", branch: "main", path: "core" } }
-        Dep { name: "sera_json", source: .Git { url: "https://github.com/m-srk/sera", branch: "main", path: "json" } }
-        Dep { name: "sera_toml", source: .Git { url: "https://github.com/m-srk/sera", branch: "main", path: "toml" } }
-        Dep { name: "sera_yaml", source: .Git { url: "https://github.com/m-srk/sera", branch: "main", path: "yaml" } }
-        Dep { name: "sera_msgpack", source: .Git { url: "https://github.com/m-srk/sera", branch: "main", path: "msgpack" } }
-        Dep { name: "sera_cbor", source: .Git { url: "https://github.com/m-srk/sera", branch: "main", path: "cbor" } }
+        Dep { name: "sera", source: .Git { url: "https://github.com/m-srk/sera", tag: "v0.4.0", path: "core" } }
+        Dep { name: "sera_json", source: .Git { url: "https://github.com/m-srk/sera", tag: "v0.4.0", path: "json" } }
+        Dep { name: "sera_toml", source: .Git { url: "https://github.com/m-srk/sera", tag: "v0.4.0", path: "toml" } }
+        Dep { name: "sera_yaml", source: .Git { url: "https://github.com/m-srk/sera", tag: "v0.4.0", path: "yaml" } }
+        Dep { name: "sera_msgpack", source: .Git { url: "https://github.com/m-srk/sera", tag: "v0.4.0", path: "msgpack" } }
+        Dep { name: "sera_cbor", source: .Git { url: "https://github.com/m-srk/sera", tag: "v0.4.0", path: "cbor" } }
     ]
 }
 ```
-
-The latest release, v0.3.0, needs a Blood version before 0.0.29, so these lines use `main`, which can change at any time.
 
 And this as `server_tests.blood`:
 
