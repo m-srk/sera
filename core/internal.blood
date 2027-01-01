@@ -71,15 +71,24 @@ pub fn once<T>(c: sera.Cursor, slot: Option<T>, field: str, inside: str) fails {
     if slot.is_some() { fail wrong(c, inside, "`${field}` only once") }
 }
 
-/// The limits on a field, checked on the next token before the field is read.
-pub fn check_number(c: sera.Cursor, has_min: bool, min: i64, has_max: bool, max: i64, field: str, inside: str) fails { sera.Bad } {
+// `fill` for a field with limits. The next token is checked first, so a failure points at it, and
+// a repeat is refused before that, so it's still reported as a repeat. One call for each field, and
+// not three in the derived code: every call that can fail there makes a wide struct much slower to
+// compile.
+pub fn fill_number<T: sera.Model>(mut c: sera.Cursor, mut slot: Option<T>, has_min: bool, min: i64, has_max: bool, max: i64, field: str, inside: str) fails { sera.Bad } {
+    once(c, slot, field, inside)?
     try { c.check_number(has_min, min, has_max, max)? } catch { e => fail e.within(field).within(inside) }
+    fill(mut c, mut slot, field, inside)?
 }
-pub fn check_text(c: sera.Cursor, has_min: bool, min: u64, has_max: bool, max: u64, field: str, inside: str) fails { sera.Bad } {
+pub fn fill_text<T: sera.Model>(mut c: sera.Cursor, mut slot: Option<T>, has_min: bool, min: u64, has_max: bool, max: u64, field: str, inside: str) fails { sera.Bad } {
+    once(c, slot, field, inside)?
     try { c.check_text(has_min, min, has_max, max)? } catch { e => fail e.within(field).within(inside) }
+    fill(mut c, mut slot, field, inside)?
 }
-pub fn check_items(c: sera.Cursor, has_min: bool, min: u64, has_max: bool, max: u64, field: str, inside: str) fails { sera.Bad } {
+pub fn fill_items<T: sera.Model>(mut c: sera.Cursor, mut slot: Option<T>, has_min: bool, min: u64, has_max: bool, max: u64, field: str, inside: str) fails { sera.Bad } {
+    once(c, slot, field, inside)?
     try { c.check_items(has_min, min, has_max, max)? } catch { e => fail e.within(field).within(inside) }
+    fill(mut c, mut slot, field, inside)?
 }
 
 pub fn within(b: sera.Bad, field: str, inside: str) -> sera.Bad { b.within(field).within(inside) }

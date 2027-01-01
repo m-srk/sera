@@ -433,13 +433,10 @@ priv fn take_record(mut b: std.meta.Builder, s: std.meta.Schema, slots: Vec<Slot
                 }
             } else if slots[i].blob {
                 quote { $(fill_blob)(mut $c, mut $slot, $wire, $inside)? }
+            } else if !(slots[i].rule.limit is .No) {
+                fill_ruled(mut b, s, slots[i].rule, c, slot, wire, inside)?
             } else {
                 quote { $(fill)(mut $c, mut $slot, $wire, $inside)? }
-            }
-            if !(slots[i].rule.limit is .No) {
-                // `fill` also refuses a repeat, but the check comes first and would hide it.
-                let check = check_rule(mut b, s, slots[i].rule, c, wire, inside)?
-                read = quote { $(once)($c, $slot, $wire, $inside)?; $check; $read }
             }
             let hit = quote { $(is_name)(mut $c, $wire) }
             if slots[i].alias != "" {
@@ -538,14 +535,14 @@ priv fn take_record(mut b: std.meta.Builder, s: std.meta.Schema, slots: Vec<Slot
     fail refuse(slots[computed[0]].field.name, "in a variant, `sera.Model` only supports a default that is a plain literal")
 }
 
-/// Looks at the next token and fails if it breaks `rule`. It doesn't read the token.
-priv fn check_rule(mut b: std.meta.Builder, s: std.meta.Schema, rule: Rule, c: std.meta.Expr, wire: std.meta.Expr, inside: std.meta.Expr) -> std.meta.Expr fails { std.meta.Refused } {
+/// Reads a field that has limits, and fails if its token breaks them.
+priv fn fill_ruled(mut b: std.meta.Builder, s: std.meta.Schema, rule: Rule, c: std.meta.Expr, slot: std.meta.Expr, wire: std.meta.Expr, inside: std.meta.Expr) -> std.meta.Expr fails { std.meta.Refused } {
     let has_min = std.meta.bool_lit(mut b, rule.has_min)
     let has_max = std.meta.bool_lit(mut b, rule.has_max)
-    let check = std.meta.declared_use(s, match rule.limit {
-        .Text => "sera.internal.check_text",
-        .Items => "sera.internal.check_items",
-        _ => "sera.internal.check_number",
+    let fill = std.meta.declared_use(s, match rule.limit {
+        .Text => "sera.internal.fill_text",
+        .Items => "sera.internal.fill_items",
+        _ => "sera.internal.fill_number",
     })?
     let (min, max) = if rule.limit is .Number {
         (std.meta.push_expr(mut b, std.meta.ExprNode.LitI64 { value: rule.min }), std.meta.push_expr(mut b, std.meta.ExprNode.LitI64 { value: rule.max }))
@@ -553,7 +550,7 @@ priv fn check_rule(mut b: std.meta.Builder, s: std.meta.Schema, rule: Rule, c: s
         // Never negative: they're `u64` in `Attrs`, which Blood checks.
         (std.meta.u64_lit(mut b, rule.min.to_u64()), std.meta.u64_lit(mut b, rule.max.to_u64()))
     }
-    quote { $(check)($c, $has_min, $min, $has_max, $max, $wire, $inside)? }
+    quote { $(fill)(mut $c, mut $slot, $has_min, $min, $has_max, $max, $wire, $inside)? }
 }
 
 priv fn empty_value(mut b: std.meta.Builder, s: std.meta.Schema, kind: Empty) -> std.meta.Expr fails { std.meta.Refused } {
