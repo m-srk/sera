@@ -164,7 +164,7 @@ priv const MAX_ALIASED: u64 = 100_000
 /// Reads a YAML document. Aliases are expanded, up to a limit. If the text holds more than one
 /// document, it fails. A key given twice in one map fails too.
 pub fn decode<T: sera.Model>(text: str) -> T fails { yaml.Error, sera.Bad } {
-    let doc = yaml.parse_all_with(text, yaml.Options { allow_duplicate_keys: false })?
+    let doc = yaml.Doc.parse(text, yaml.Options { allow_duplicate_keys: false, documents: .Stream })?
     if doc.doc_count() > 1 { fail sera.Bad { at: 0, expected: "one YAML document" } }
     let tape = sera.Tape.loose()
     let left = MAX_ALIASED
