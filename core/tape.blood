@@ -314,6 +314,68 @@ priv fn spelled(text: str) -> Option<Token> {
     .None
 }
 
+// Limits on a field. Each looks at the next token without reading it. Null and a token of another
+// kind pass: reading the field then gives `.None` or the usual failure.
+
+/// Fails if the next token is a number outside the limits that are set, both inclusive.
+pub fn Cursor.check_number(c: Cursor, has_min: bool, min: i64, has_max: bool, max: i64) fails { Bad } {
+    if c.at >= c.tokens.len() { return }
+    let fits = match c.tokens[c.at] {
+        // It can be larger than an `i64` holds, so the limits are converted and not the value.
+        .Uint(v) => (!has_min || min <= 0 || v >= min.to_u64()) && (!has_max || (max >= 0 && v <= max.to_u64())),
+        .Int(v) => (!has_min || v >= min) && (!has_max || v <= max),
+        .F32(v) => in_range(v.to_f64(), has_min, min, has_max, max),
+        .F64(v) => in_range(v, has_min, min, has_max, max),
+        _ => true,
+    }
+    if !fits {
+        let range = if has_min && has_max { "from $min to $max" } else if has_min { "of at least $min" } else { "of at most $max" }
+        fail Bad { at: c.at, expected: "a number $range", found: shown(c.tokens[c.at]) }
+    }
+}
+
+/// The derive keeps a float's limits where `to_f64` is exact. NaN is in no range.
+priv fn in_range(v: f64, has_min: bool, min: i64, has_max: bool, max: i64) -> bool {
+    !v.is_nan() && (!has_min || v >= min.to_f64()) && (!has_max || v <= max.to_f64())
+}
+
+/// The same for the number of characters, if the next token is text.
+pub fn Cursor.check_text(c: Cursor, has_min: bool, min: u64, has_max: bool, max: u64) fails { Bad } {
+    if c.at >= c.tokens.len() { return }
+    let .Text(v) = c.tokens[c.at] else { return }
+    let n: u64 = 0
+    for _ in v.chars() { n += 1 }
+    if (has_min && n < min) || (has_max && n > max) { fail c.wrong_length("text", "character", n, has_min, min, has_max, max) }
+}
+
+/// The same for the number of items, if the next token starts a list.
+pub fn Cursor.check_items(c: Cursor, has_min: bool, min: u64, has_max: bool, max: u64) fails { Bad } {
+    if c.at >= c.tokens.len() { return }
+    let .Seq(n) = c.tokens[c.at] else { return }
+    if (has_min && n < min) || (has_max && n > max) { fail c.wrong_length("a list", "item", n, has_min, min, has_max, max) }
+}
+
+/// Such as `text of 1 to 80 characters`, or `a list of at most 1 item`.
+@cold
+priv fn Cursor.wrong_length(c: Cursor, what: str, unit: str, n: u64, has_min: bool, min: u64, has_max: bool, max: u64) -> Bad {
+    let range = if has_min && has_max { "$min to ${counted(max, unit)}" } else if has_min { "at least ${counted(min, unit)}" } else { "at most ${counted(max, unit)}" }
+    Bad { at: c.at, expected: "$what of $range", found: counted(n, unit) }
+}
+
+priv fn counted(n: u64, unit: str) -> str { if n == 1 { "$n $unit" } else { "$n ${unit}s" } }
+
+/// The number itself, unlike `describe`. A whole float looks the same as an integer, because some
+/// formats write it as one.
+@cold
+priv fn shown(t: Token) -> str {
+    let text = match t {
+        .F32(v) => if v.is_nan() { "NaN" } else { "$v" },
+        .F64(v) => if v.is_nan() { "NaN" } else { "$v" },
+        _ => describe(t),
+    }
+    if text.ends_with(".0") { text[0..text.len() - 2].clone() } else { text }
+}
+
 // Merged fields (`flatten`). Public only because derived code gets here through `sera.internal`.
 
 /// Starts a map whose length can still grow. Answers where it starts.
