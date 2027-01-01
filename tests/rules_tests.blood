@@ -1,0 +1,60 @@
+/// Limits on a field (`min`, `max`), checked while reading. A value that breaks one is written with
+/// a twin type that has the same fields and no rules, so every format gets the same bad value.
+namespace sera_tests
+
+@derive(sera.Model)
+pub struct Task {
+    pub title: str
+    @sera.Model(min: 1, max: 5) pub priority: Option<u8>
+    @sera.Model(min: -40, max: 60) pub degrees: f64
+    pub tags: Vec<str>
+}
+
+/// `Task` without the rules.
+@derive(sera.Model)
+pub struct TaskRaw { pub title: str, pub priority: Option<u8>, pub degrees: f64, pub tags: Vec<str> }
+
+/// Writes `x` in JSON, TOML, YAML, MessagePack and CBOR, reads each as a `T`, and gives what reading
+/// says: the failure's message, or "ok".
+priv fn why_each<X: sera.Model, T: sera.Model>(x: X) -> Vec<str> {
+    let out: Vec<str> = []
+    out.push(try { let _ = sera_json.decode<T>(sera_json.encode(x)?)?; "ok" } catch { std.json.Bad { .. } => "syntax", e => e.message() })
+    out.push(try { let _ = sera_toml.decode<T>(sera_toml.encode(x)?)?; "ok" } catch { toml.Error { .. } => "syntax", e => e.message() })
+    out.push(try { let _ = sera_yaml.decode<T>(sera_yaml.encode(x)?)?; "ok" } catch { yaml.Error { .. } => "syntax", e => e.message() })
+    out.push(try { let _ = sera_msgpack.decode<T>(sera_msgpack.encode(x)?)?; "ok" } catch { msgpack.Error { .. } => "syntax", e => e.message() })
+    out.push(try { let _ = sera_cbor.decode<T>(sera_cbor.encode(x))?; "ok" } catch { cbor.Error { .. } => "syntax", e => e.message() })
+    out
+}
+
+priv fn why_all(x: TaskRaw) -> Vec<str> { why_each<TaskRaw, Task>(x) }
+
+priv fn raw_task() -> TaskRaw { TaskRaw { title: "t", priority: .Some(3), degrees: 20.5, tags: ["a"] } }
+priv fn raw_with_priority(v: u8) -> TaskRaw { let t = raw_task(); t.priority = .Some(v); t }
+priv fn raw_with_degrees(v: f64) -> TaskRaw { let t = raw_task(); t.degrees = v; t }
+
+test "rules: a number out of range gives the same message in every format" {
+    assert why_all(raw_task()).len() == 5
+    for why in why_all(raw_with_priority(9)) { assert why == "priority: expected a number from 1 to 5, found 9" }
+    for why in why_all(raw_with_priority(0)) { assert why == "priority: expected a number from 1 to 5, found 0" }
+    for why in why_all(raw_with_priority(1)) { assert why == "ok" }
+    for why in why_all(raw_with_priority(5)) { assert why == "ok" }
+}
+
+test "rules: a float has a range too" {
+    for why in why_all(raw_with_degrees(60.5)) { assert why == "degrees: expected a number from -40 to 60, found 60.5" }
+    for why in why_all(raw_with_degrees(-41.0)) { assert why == "degrees: expected a number from -40 to 60, found -41" }
+    for why in why_all(raw_with_degrees(-40.0)) { assert why == "ok" }
+    for why in why_all(raw_with_degrees(60.0)) { assert why == "ok" }
+}
+
+@derive(sera.Model)
+pub struct OneSided { @sera.Model(min: 1) pub low: i32, @sera.Model(max: 5) pub high: i32 }
+@derive(sera.Model)
+pub struct OneSidedRaw { pub low: i32, pub high: i32 }
+
+test "rules: a range can have one end" {
+    for why in why_each<OneSidedRaw, OneSided>(OneSidedRaw { low: 0, high: 5 }) { assert why == "low: expected a number of at least 1, found 0" }
+    for why in why_each<OneSidedRaw, OneSided>(OneSidedRaw { low: -3, high: 5 }) { assert why == "low: expected a number of at least 1, found -3" }
+    for why in why_each<OneSidedRaw, OneSided>(OneSidedRaw { low: 1, high: 9 }) { assert why == "high: expected a number of at most 5, found 9" }
+    for why in why_each<OneSidedRaw, OneSided>(OneSidedRaw { low: 1, high: -9 }) { assert why == "ok" }
+}

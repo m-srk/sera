@@ -19,6 +19,7 @@ namespace sera
     sera.internal.expect_shape, sera.internal.no_variant, sera.internal.unit_fields,
     sera.internal.unknown, sera.internal.open_growing, sera.internal.merge, sera.internal.no_extra,
     sera.internal.hold, sera.internal.take_merged, sera.internal.leftover, sera.Tape,
+    sera.internal.check_number,
 ])
 pub trait Model {
     fn put(x: Self, mut out: Tape);

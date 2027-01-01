@@ -71,6 +71,11 @@ pub fn once<T>(c: sera.Cursor, slot: Option<T>, field: str, inside: str) fails {
     if slot.is_some() { fail wrong(c, inside, "`${field}` only once") }
 }
 
+/// The limits on a field, checked on the next token before the field is read.
+pub fn check_number(c: sera.Cursor, has_min: bool, min: i64, has_max: bool, max: i64, field: str, inside: str) fails { sera.Bad } {
+    try { c.check_number(has_min, min, has_max, max)? } catch { e => fail e.within(field).within(inside) }
+}
+
 pub fn within(b: sera.Bad, field: str, inside: str) -> sera.Bad { b.within(field).within(inside) }
 
 /// Puts what was read, if anything, over the default.

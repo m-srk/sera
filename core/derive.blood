@@ -3,7 +3,8 @@ namespace sera
 
 /// Options in `@sera.Model(..)`. Where each one goes:
 ///
-/// - **Field:** `rename`, `alias`, `bytes`, `skip`, `omit_empty`, `flatten`, `put`, `take`
+/// - **Field:** `rename`, `alias`, `bytes`, `skip`, `omit_empty`, `flatten`, `put`, `take`,
+///   `min`, `max`
 /// - **Variant:** `rename`, `alias`
 /// - **Struct:** `rename_all`, `deny_unknown_fields`
 /// - **Enum:** `rename_all`, `rename_all_fields`, `tag`, `deny_unknown_fields`
@@ -41,6 +42,9 @@ pub struct Attrs {
     pub flatten: bool = false
     /// Fail on a field that the type doesn't have, instead of skipping it.
     pub deny_unknown_fields: bool = false
+    /// Limits on an integer, a float, or an `Option` of one, both inclusive. Checked when reading.
+    pub min: i64 = 0
+    pub max: i64 = 0
 }
 
 @derive(Copy)
@@ -49,6 +53,14 @@ priv enum Empty { No, Opt, Text, List, Table }
 /// Whether a field is merged, and as what.
 @derive(Copy)
 priv enum Flat { No, Record, Rest }
+
+/// What the limits on a field are about.
+@derive(Copy)
+priv enum Limit { No, Number }
+
+/// The limits on a field. `min` and `max` mean nothing unless `has_min` and `has_max` are set.
+@derive(Copy)
+priv struct Rule { priv limit: Limit, priv has_min: bool, priv min: i64, priv has_max: bool, priv max: i64 }
 
 priv struct Slot {
     priv field: std.meta.Field
@@ -62,6 +74,7 @@ priv struct Slot {
     priv is_option: bool
     priv put_fn: Option<std.meta.Def>
     priv take_fn: Option<std.meta.Def>
+    priv rule: Rule
 }
 
 /// The tag field of an enum with `tag`, and the variant's name to put in it.
@@ -132,6 +145,34 @@ priv fn flat_kind(s: std.meta.Schema, f: std.meta.Field) -> Flat fails { std.met
     }
 }
 
+priv fn no_rule() -> Rule { Rule { limit: .No, has_min: false, min: 0, has_max: false, max: 0 } }
+
+/// A float holds every whole number up to this one (2^53), and not every one above it.
+const EXACT: i64 = 9007199254740992
+
+/// The limits in a field's options, refusing ones that don't fit its type.
+priv fn rule_of(s: std.meta.Schema, f: std.meta.Field) -> Rule fails { std.meta.Refused } {
+    let has_min = std.meta.has_attr(f.attrs, "min")?
+    let has_max = std.meta.has_attr(f.attrs, "max")?
+    if !has_min && !has_max { return no_rule() }
+    let min = std.meta.attr_int(f.attrs, "min", 0)?
+    let max = std.meta.attr_int(f.attrs, "max", 0)?
+    // The rules of an `Option` are about the value in it.
+    let ty = if std.meta.instance_item(s, f.ty, "std.Option") is .Some(item) { item } else { f.ty }
+    match std.meta.ty_node(s, ty) {
+        std.meta.TyNode.Scalar { kind: std.meta.Scalar.F32 | std.meta.Scalar.F64 } => {
+            if (has_min && (min < -EXACT || min > EXACT)) || (has_max && (max < -EXACT || max > EXACT)) {
+                fail refuse(f.name, "on a float, `min` and `max` must be from -${EXACT} to ${EXACT}, where whole numbers are exact")
+            }
+        },
+        std.meta.TyNode.Scalar { kind: std.meta.Scalar.F16 | std.meta.Scalar.Bool } => fail refuse(f.name, "`min` and `max` need an integer, `f32` or `f64` field, or an `Option` of one"),
+        std.meta.TyNode.Scalar { .. } => {},
+        _ => fail refuse(f.name, "`min` and `max` need an integer, `f32` or `f64` field, or an `Option` of one"),
+    }
+    if has_min && has_max && min > max { fail refuse(f.name, "`min` is above `max`") }
+    Rule { limit: .Number, has_min, min, has_max, max }
+}
+
 /// Adds a name that reading accepts, refusing one that's taken.
 priv fn claim(mut seen: Set<str>, name: str, owner: str, what: str) fails { std.meta.Refused } {
     if name != "" && !seen.insert(name.clone()) { fail refuse(owner, "two ${what} have the external name `${name}`") }
@@ -143,7 +184,7 @@ priv fn slots_of(s: std.meta.Schema, fields: Vec<std.meta.Field>, case: str, tag
     if tag != "" { seen.insert(tag.clone()) }
     let has_rest = false
     for f in fields {
-        check_place(f.attrs, f.name, "a field", ["rename", "alias", "bytes", "skip", "omit_empty", "flatten", "put", "take"])?
+        check_place(f.attrs, f.name, "a field", ["rename", "alias", "bytes", "skip", "omit_empty", "flatten", "put", "take", "min", "max"])?
         let kind = empty_kind(s, f.ty)
         let is_option = kind is .Opt
         let skip = std.meta.attr_bool(f.attrs, "skip")?
@@ -152,7 +193,7 @@ priv fn slots_of(s: std.meta.Schema, fields: Vec<std.meta.Field>, case: str, tag
             if f.default is std.meta.Default.Required && !is_option {
                 fail refuse(f.name, "a field with `skip` needs a default, or to be an `Option`")
             }
-            out.push(Slot { field: f.clone(), wire: "", alias: "", blob: false, skip, flat: .No, omit: .No, is_option, put_fn: .None, take_fn: .None })
+            out.push(Slot { field: f.clone(), wire: "", alias: "", blob: false, skip, flat: .No, omit: .No, is_option, put_fn: .None, take_fn: .None, rule: no_rule() })
             continue
         }
         if std.meta.attr_bool(f.attrs, "flatten")? {
@@ -163,11 +204,17 @@ priv fn slots_of(s: std.meta.Schema, fields: Vec<std.meta.Field>, case: str, tag
                 if has_rest { fail refuse(f.name, "only one map can be merged, because it takes everything that's left") }
                 has_rest = true
             }
-            out.push(Slot { field: f.clone(), wire: f.name.clone(), alias: "", blob: false, skip, flat, omit: .No, is_option, put_fn: .None, take_fn: .None })
+            out.push(Slot { field: f.clone(), wire: f.name.clone(), alias: "", blob: false, skip, flat, omit: .No, is_option, put_fn: .None, take_fn: .None, rule: no_rule() })
             continue
         }
         let put_fn = std.meta.attr_fn(f.attrs, "put")?
         let take_fn = std.meta.attr_fn(f.attrs, "take")?
+        let rule = rule_of(s, f)?
+        if !(rule.limit is .No) {
+            for other in ["bytes", "put", "take"] {
+                if std.meta.has_attr(f.attrs, other)? { fail refuse(f.name, "limits such as `min` don't go together with `${other}`") }
+            }
+        }
         if f.refined is .Some(_) { fail refuse(f.name, "`sera.Model` doesn't support refined types yet") }
         let wire = wire_name(f.attrs, f.name, case)?
         let alias = text_option(f.attrs, "alias", f.name)?
@@ -183,7 +230,7 @@ priv fn slots_of(s: std.meta.Schema, fields: Vec<std.meta.Field>, case: str, tag
                 fail refuse(f.name, "`omit_empty` would turn an empty value into this default when it's read back")
             }
         }
-        out.push(Slot { field: f.clone(), wire, alias, blob, skip, flat: .No, omit, is_option, put_fn, take_fn })
+        out.push(Slot { field: f.clone(), wire, alias, blob, skip, flat: .No, omit, is_option, put_fn, take_fn, rule })
     }
     out
 }
@@ -348,6 +395,11 @@ priv fn take_record(mut b: std.meta.Builder, s: std.meta.Schema, slots: Vec<Slot
             } else {
                 quote { $(fill)(mut $c, mut $slot, $wire, $inside)? }
             }
+            if !(slots[i].rule.limit is .No) {
+                // `fill` also refuses a repeat, but the check comes first and would hide it.
+                let check = check_rule(mut b, s, slots[i].rule, c, wire, inside)?
+                read = quote { $(once)($c, $slot, $wire, $inside)?; $check; $read }
+            }
             let hit = quote { $(is_name)(mut $c, $wire) }
             if slots[i].alias != "" {
                 let alias = std.meta.str_lit(mut b, slots[i].alias)
@@ -443,6 +495,16 @@ priv fn take_record(mut b: std.meta.Builder, s: std.meta.Schema, slots: Vec<Slot
         return std.meta.seq(mut b, steps, quote { move $whole })
     }
     fail refuse(slots[computed[0]].field.name, "in a variant, `sera.Model` only supports a default that is a plain literal")
+}
+
+/// Looks at the next token and fails if it breaks `rule`. It doesn't read the token.
+priv fn check_rule(mut b: std.meta.Builder, s: std.meta.Schema, rule: Rule, c: std.meta.Expr, wire: std.meta.Expr, inside: std.meta.Expr) -> std.meta.Expr fails { std.meta.Refused } {
+    let has_min = std.meta.bool_lit(mut b, rule.has_min)
+    let has_max = std.meta.bool_lit(mut b, rule.has_max)
+    let check = std.meta.declared_use(s, "sera.internal.check_number")?
+    let min = std.meta.push_expr(mut b, std.meta.ExprNode.LitI64 { value: rule.min })
+    let max = std.meta.push_expr(mut b, std.meta.ExprNode.LitI64 { value: rule.max })
+    quote { $(check)($c, $has_min, $min, $has_max, $max, $wire, $inside)? }
 }
 
 priv fn empty_value(mut b: std.meta.Builder, s: std.meta.Schema, kind: Empty) -> std.meta.Expr fails { std.meta.Refused } {
