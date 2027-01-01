@@ -101,3 +101,143 @@ test "rules: a length can have one end, and one is singular" {
     for why in one_sided("abc", "a", [1], [1]) { assert why == "many: expected a list of at least 2 items, found 1 item" }
     for why in one_sided("abc", "a", [1, 2], [1, 2]) { assert why == "few: expected a list of at most 1 item, found 2 items" }
 }
+
+test "rules: length counts characters, not bytes" {
+    let title = repeat("é", 80)
+    assert title.len() == 160
+    for why in why_all(raw_with_title(title)) { assert why == "ok" }
+    for why in why_all(raw_with_title(repeat("é", 81))) { assert why == "title: expected text of 1 to 80 characters, found 81 characters" }
+}
+
+test "rules: nothing in an optional field passes, as null or missing" {
+    let none = raw_task()
+    none.priority = .None
+    // TOML leaves it out, and the others write null.
+    for why in why_all(none) { assert why == "ok" }
+    assert why_of<Task>("{\"title\":\"t\",\"priority\":null,\"degrees\":1,\"tags\":[\"a\"]}") == "ok"
+    assert why_of<Task>("{\"title\":\"t\",\"degrees\":1,\"tags\":[\"a\"]}") == "ok"
+    // A field that isn't optional fails as it does without rules.
+    assert why_of<Task>("{\"title\":null,\"degrees\":1,\"tags\":[\"a\"]}") == "title: expected text, found null"
+    assert why_of<Task>("{\"title\":\"t\",\"degrees\":1}") == "expected a field `tags`"
+}
+
+test "rules: the wrong kind of value gives the usual failure" {
+    assert why_of<Task>("{\"title\":5,\"degrees\":1,\"tags\":[\"a\"]}") == "title: expected text, found 5"
+    assert why_of<Task>("{\"title\":\"t\",\"degrees\":\"x\",\"tags\":[\"a\"]}") == "degrees: expected a float, found text"
+    assert why_of<Task>("{\"title\":\"t\",\"degrees\":1,\"tags\":{}}") == "tags: expected a sequence, found a map"
+    assert why_of<Task>("{\"title\":\"t\",\"priority\":2.5,\"degrees\":1,\"tags\":[\"a\"]}") == "priority: expected an unsigned integer in range, found a float"
+}
+
+@derive(sera.Model)
+pub struct Big { @sera.Model(min: 1) pub n: u64 }
+@derive(sera.Model)
+pub struct BigCapped { @sera.Model(max: 9223372036854775807) pub n: u64 }
+@derive(sera.Model)
+pub struct BigNegative { @sera.Model(max: -1) pub n: i64 }
+@derive(sera.Model)
+pub struct BigRaw { pub n: u64 }
+
+test "rules: an integer above i64 is compared as it is" {
+    let most = BigRaw { n: 18446744073709551615 }
+    let got = why_each<BigRaw, Big>(most)
+    assert got[0] == "ok" && got[2] == "ok" && got[3] == "ok" && got[4] == "ok"
+    // TOML has no integer this large, so writing it fails.
+    assert got[1] != "ok"
+    for i in [0u64, 2, 3, 4] {
+        assert why_each<BigRaw, BigCapped>(most)[i] == "n: expected a number of at most 9223372036854775807, found 18446744073709551615"
+        assert why_each<BigRaw, BigNegative>(most)[i] == "n: expected a number of at most -1, found 18446744073709551615"
+    }
+    for why in why_each<BigRaw, Big>(BigRaw { n: 0 }) { assert why == "n: expected a number of at least 1, found 0" }
+}
+
+test "rules: a float field takes a whole number where the format does" {
+    assert why_of<Task>("{\"title\":\"t\",\"degrees\":60,\"tags\":[\"a\"]}") == "ok"
+    assert why_of<Task>("{\"title\":\"t\",\"degrees\":-40,\"tags\":[\"a\"]}") == "ok"
+    assert why_of<Task>("{\"title\":\"t\",\"degrees\":61,\"tags\":[\"a\"]}") == "degrees: expected a number from -40 to 60, found 61"
+    assert why_of<Task>("{\"title\":\"t\",\"degrees\":60.5,\"tags\":[\"a\"]}") == "degrees: expected a number from -40 to 60, found 60.5"
+}
+
+@derive(sera.Model)
+pub struct Share { @sera.Model(min: 0, max: 1) pub share: f32 }
+@derive(sera.Model)
+pub struct ShareRaw { pub share: f32 }
+
+test "rules: NaN is in no range, and infinity is above every limit" {
+    let nan = 0.0 / 0.0
+    // JSON writes null for it, and TOML writes it too.
+    let got = why_all(raw_with_degrees(nan))
+    for i in 1..got.len() { assert got[i] == "degrees: expected a number from -40 to 60, found NaN" }
+    assert got[0] == "degrees: expected a float, found null"
+    let endless = why_all(raw_with_degrees(1.0 / 0.0))
+    for i in 1..endless.len() { assert endless[i].starts_with("degrees: expected a number from -40 to 60, found ") }
+    for why in why_each<ShareRaw, Share>(ShareRaw { share: 0.5f32 }) { assert why == "ok" }
+    for why in why_each<ShareRaw, Share>(ShareRaw { share: 1.5f32 }) { assert why == "share: expected a number from 0 to 1, found 1.5" }
+}
+
+@derive(sera.Model)
+pub enum Job { Idle, Run { @sera.Model(min: 1, max: 5) priority: u8 } }
+@derive(sera.Model)
+pub enum JobRaw { Idle, Run { priority: u8 } }
+@derive(sera.Model)
+@sera.Model(tag: "is")
+pub enum TaggedJob { Idle, Run { @sera.Model(min: 1, max: 5) priority: u8 } }
+@derive(sera.Model)
+@sera.Model(tag: "is")
+pub enum TaggedJobRaw { Idle, Run { priority: u8 } }
+@derive(sera.Model)
+pub struct Board { pub tasks: Vec<Task>, pub job: Job, pub tagged: TaggedJob }
+@derive(sera.Model)
+pub struct BoardRaw { pub tasks: Vec<TaskRaw>, pub job: JobRaw, pub tagged: TaggedJobRaw }
+@derive(sera.Model)
+pub struct BookPage { pub n: u8, @sera.Model(flatten) pub task: Task }
+@derive(sera.Model)
+pub struct BookPageRaw { pub n: u8, @sera.Model(flatten) pub task: TaskRaw }
+@derive(sera.Model)
+pub struct Book { pub pages: Vec<BookPage> }
+@derive(sera.Model)
+pub struct BookRaw { pub pages: Vec<BookPageRaw> }
+
+priv fn board(second: u8, job: u8, tagged: u8) -> BoardRaw {
+    BoardRaw { tasks: [raw_task(), raw_with_priority(second)], job: .Run { priority: job }, tagged: .Run { priority: tagged } }
+}
+
+test "rules: they work inside other types, and the path says where" {
+    for why in why_each<BoardRaw, Board>(board(5, 5, 5)) { assert why == "ok" }
+    for why in why_each<BoardRaw, Board>(board(9, 5, 5)) { assert why == "tasks[1].priority: expected a number from 1 to 5, found 9" }
+    for why in why_each<BoardRaw, Board>(board(5, 9, 5)) { assert why == "job.Run.priority: expected a number from 1 to 5, found 9" }
+    for why in why_each<BoardRaw, Board>(board(5, 5, 9)) { assert why == "tagged.priority: expected a number from 1 to 5, found 9" }
+    let good = BookRaw { pages: [BookPageRaw { n: 1, task: raw_task() }] }
+    for why in why_each<BookRaw, Book>(good) { assert why == "ok" }
+    let bad = BookRaw { pages: [BookPageRaw { n: 1, task: raw_with_title("") }] }
+    for why in why_each<BookRaw, Book>(bad) { assert why == "pages[0].title: expected text of 1 to 80 characters, found 0 characters" }
+}
+
+test "rules: a field that comes twice is reported as that, whatever its value" {
+    let t = sera.Tape.new()
+    t.put_map(2)
+    t.put_text("priority")
+    t.put_u64(3)
+    t.put_text("priority")
+    t.put_u64(9)
+    let why = try { let _ = sera.from_tape<Task>(move t)?; "ok" } catch { e => e.message() }
+    assert why == "expected `priority` only once"
+}
+
+test "rules: a failure points at the token" {
+    let t = sera.Tape.new()
+    t.put_map(1)
+    t.put_text("priority")
+    t.put_u64(9)
+    let at = try { let _ = sera.from_tape<Task>(move t)?; 0 } catch { e => e.at }
+    assert at == 2
+}
+
+@derive(sera.Model)
+pub struct Named { @sera.Model(rename: "prio", alias: "p", min: 1, max: 5) pub priority: u8 = 9 }
+
+test "rules: names, and a default that isn't checked" {
+    assert why_of<Named>("{\"prio\":6}") == "prio: expected a number from 1 to 5, found 6"
+    assert why_of<Named>("{\"p\":6}") == "prio: expected a number from 1 to 5, found 6"
+    // A known gap: the default breaks the rule, and nothing says so.
+    assert sera_json.decode<Named>("{}")?.priority == 9
+}
