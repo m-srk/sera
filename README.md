@@ -23,10 +23,10 @@
 ## Why Sera
 
 - **One description.** Field names, defaults and rules live on the type, and every format follows them.
-- **Errors that say where.** `shapes[1].Circle.center.y: expected a signed integer in range, found null`
-- **The options you'd expect from Serde.** Rename, alias, default, skip, flatten, tagged enums and strict mode.
+- **Errors that say where.** `shapes[1].Circle.center.y: expected a signed integer in range, found null`. In TOML, with the line and column too.
+- **The options you'd expect from Serde.** Rename, alias, default, skip, flatten, tagged and untagged enums, limits and strict mode.
 - **Real binary data.** A `bytes` field is binary in MessagePack and CBOR, not a list of numbers.
-- **Tested on its promises.** [24 invariants](DESIGN.md#invariants), 22 of them checked on random data.
+- **Tested on its promises.** [27 invariants](DESIGN.md#invariants), 25 of them checked on random data.
 - **Open to new formats.** A format is a separate package that never needs to know your types.
 
 > [!WARNING]
@@ -117,7 +117,8 @@ Read https://raw.githubusercontent.com/m-srk/sera/main/skills/sera/SKILL.md and 
 - **Types:** structs and enums made of integers, floats, `bool`, `str`, `Option`, `Box`, the collections below and other types that derive `sera.Model`, including types that contain themselves and generic ones such as `Page<T>`.
 - **Collections:** `Vec`, `Set`, `BTreeSet`, `Map`, `OrderedMap` and `BTreeMap`, tuples of 2 to 8 items, and arrays of 1 to 16, 20, 24 or 32 items. Map keys are text or integers. For another key type, implement `sera.Key`.
 - **Reading:** fields can come in any order, and unknown ones are skipped unless you use `deny_unknown_fields`. A missing `Option` is `.None`, and a missing field with a default gets that default. A repeated field fails.
-- **Enums:** a variant without fields is its name. One with fields is a one-entry map from its name. `tag` changes that.
+- **Enums:** a variant without fields is its name. One with fields is a one-entry map from its name. `tag` and `untagged` change that.
+- **Refined types:** a field can have a type such as `type Percent = u8 where self <= 100`, if it's a number. Blood doesn't allow one inside an `Option` or a `Vec` in a derive yet, so use `min` and `max` there.
 
 ## Options
 
@@ -143,12 +144,18 @@ pub enum Event {
 | `rename_all: "camelCase"` | struct, enum | Changes the case of all field or variant names. Also `PascalCase`, `snake_case`, `SCREAMING_SNAKE_CASE`, `kebab-case`, `lowercase`, `UPPERCASE` |
 | `rename_all_fields: ".."` | enum | The same for the fields inside variants |
 | `tag: "type"` | enum | Puts the variant's name in a field, next to its other fields |
+| `untagged` | enum | Writes a variant as its value alone. See [below](#untagged-enums) |
+| `min: 1`, `max: 64` | number | Refuses a number outside these limits when reading |
+| `min_len: 1`, `max_len: 80` | `str` field | The same for the number of characters |
+| `min_items: 1`, `max_items: 3` | `Vec` field | The same for the number of items |
 | `omit_empty` | `Option`, `str`, `Vec` or `Map` field | Leaves it out when it's empty |
 | `flatten` | struct, tagged enum or `Map` field | Merges its fields into this type. A map takes every field that nothing else knows |
 | `deny_unknown_fields` | struct, enum | Fails on a field the type doesn't have, such as a typo in a config file |
 | `skip` | field | Never writes or reads it. Needs a default or an `Option` |
 | `bytes` | `Vec<u8>` field | Binary data instead of a list of numbers |
 | `put: f`, `take: g` | field | Uses your functions, for types that aren't yours |
+
+`untagged`, the limits, refined types and the lines in TOML errors are newer than 0.4.0. Until the next release, they're only on `main`: put `branch: "main"` in place of `tag: "v0.4.0"`.
 
 Merging and refusing go together:
 
@@ -165,6 +172,28 @@ pub struct Search {
 ```
 
 This reads `{"query":"x","page":2}`. With `"siez":50` added, it fails with ``expected a known field, found `siez` `` instead of quietly using 20.
+
+### Untagged enums
+
+For a config field that can be a plain value or a table:
+
+```blood
+@derive(sera.Model)
+@sera.Model(untagged, deny_unknown_fields)
+pub enum Source { Path(str), Full { path: str, rev: Option<str> } }
+```
+
+This reads `dep = "../dep"` and `dep = { path = "../dep", rev = "1" }`, and writes text or a table again.
+
+The kind of value picks the variant: a bool, an integer, a float, text, a sequence or a map. Two variants of the same kind don't compile, so their order never matters, and reading never has to guess. That also keeps errors exact. With `paht` in the table above, you get ``expected a known field, found `paht` ``, not "no variant fits".
+
+Each variant holds one value or named fields. An integer goes to a float variant if there's none for integers.
+
+### Limits
+
+The limits, such as `min` and `max_len`, are inclusive, take whole numbers, and also go on an `Option`. They check what's read. They don't stop a program from setting another value and writing it, and then reading it back fails. For a limit on a number that always holds, use a refined type, such as `type Port = u16 where self >= 1`.
+
+### Your own functions
 
 The functions for `put` and `take` look like this:
 
@@ -184,6 +213,12 @@ A failure says where it is and what was there:
 
     shapes[1].Circle.center.y: expected a signed integer in range, found null
 
+From TOML, it starts with the line and column:
+
+    line 7 col 13: engines["fast"].timeout_s: expected an unsigned integer in range, found text
+
+For an unknown field, that's its name. For a missing one, it's the header of its table, and a field that's missing from the top of the document has no line. `sera.Bad` has them as `line` and `col`, which are 0 when they aren't known.
+
 ```blood
 let order = try { sera_json.decode<Order>(text)? } catch {
     std.json.Bad { at, .. } => fail Oops { why: "broken JSON at byte $at" },
@@ -196,7 +231,10 @@ To name the error of another format, such as `toml.Error`, add its package to `d
 ## Limits
 
 - `bytes` fields are lists of numbers in JSON, TOML and YAML. Only MessagePack and CBOR have a binary type here.
-- No refined types, MessagePack timestamps or CBOR tags.
+- No MessagePack timestamps or CBOR tags.
+- Refined types have to be numbers, and can't be inside an `Option` or a `Vec`.
+- Only TOML errors have a line and column.
+- `untagged` takes a struct for a map. If you wrote its `sera.Model` by hand to be something else, reading fails.
 - `flatten` needs an enum to have `tag`, but the derive can't check that. Without it, reading can fail.
 - If a merged field has the same name as another one, only the first is written.
 - In an enum variant, a default has to be a plain literal.
@@ -235,8 +273,8 @@ Bug reports, ideas and pull requests are welcome. For a bug, the type and the in
 
 Nothing here has a date. [ROADMAP.md](ROADMAP.md) has the longer list, with what can't be built until Blood changes.
 
-- **More types:** refined types, and dates and times, including MessagePack timestamps and CBOR tags.
-- **More enum layouts:** untagged, and with the tag and the content in two separate fields.
+- **More types:** dates and times, including MessagePack timestamps and CBOR tags.
+- **Another enum layout,** with the tag and the content in two separate fields.
 - **Bytes as text:** base64 or hex for `bytes` fields in JSON, TOML and YAML.
 - **Pretty JSON**, for files that people read.
 - **Faster reading, and faster JSON,** without the list of tokens in between. MessagePack and CBOR are already written without it. The rest waits for generic trait methods in Blood ([blood#1532](https://github.com/anomalyco/blood/issues/1532)).

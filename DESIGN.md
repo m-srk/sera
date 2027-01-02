@@ -52,6 +52,28 @@ The loop's body is a flat list: one check for each field, and a field that match
 
 A type with `flatten` fields sets aside the fields it doesn't know while it reads. Each merged field then takes what it knows from those. What nobody took is skipped, refused, or passed up if the type is itself being merged.
 
+With `untagged`, the derive works out at compile time which kind of value each variant is written as, and refuses two of one kind. Reading looks at the next token and goes straight to its variant. Serde tries each variant in order until one fits, so a variant can hide the ones after it, and an error can't say what was wrong. Here the variant is known before anything inside it is read.
+
+## Lines in TOML errors
+
+`Bad.at` is the index of a token, and a token doesn't know where it came from. Keeping that for each one would cost every document, and nearly all of them are read without an error. So `sera_toml` looks only when reading fails. It counts through the parsed document to turn the index into an address, such as item 1 of `fruits`, then `name`. Then it parses the text again with Blood's syntax tree, which knows where everything is, and finds the address there (`toml/place.blood`).
+
+Fields that were set aside for `flatten` remember the index they had, so their errors find the right line too.
+
+## Limits
+
+A field can have limits: `min` and `max` on a number, `min_len` and `max_len` on text, and `min_items` and `max_items` on a `Vec`. They also go on an `Option` of one of these.
+
+The check looks at the next token before the field is read, so one check covers all five formats, and the failure points at that token. Null and a token of another kind pass it, and reading then gives `.None` or the usual failure. A type without limits gets the same code as before.
+
+What it doesn't do:
+
+- **Rules run only when reading.** Writing a value that breaks one works, and reading it back fails. So invariant 1 holds only for values that keep their rules.
+- **Only some defaults are checked.** One that breaks the field's own rule doesn't compile if it's a plain literal. Blood shows a deriver nothing of any other, such as `-6` or a list, so a missing field can still get a default that breaks the rule.
+- **The check doesn't know the field's type.** An integer field that's given `9.5` is told about its range if `9.5` is outside it, and that it needs an integer if not.
+
+A field with limits is read by one call, such as `sera.internal.fill_number`, which refuses a repeat, checks and reads. As three calls in the derived code, a struct with 75 such fields took 72 seconds to compile instead of 12.
+
 ## Invariants
 
 What has to hold for every value and every input. Unless it says otherwise, each one has a property test: `P` is `tests/property_tests.blood`, `I` is `tests/invariant_tests.blood`, where the test's name starts with the number.
@@ -82,12 +104,15 @@ What has to hold for every value and every input. Unless it says otherwise, each
 | 22 | In YAML, text that any YAML reader could take for a number, a date, a bool or a null is quoted, and comes back as text | I |
 | 23 | A YAML number is never read as text. A plain integer too wide for 64 bits is a float | I |
 | 24 | TOML leaves a `.None` out only if reading gives it back, and fails otherwise | I |
+| 25 | An error about a value in TOML has the line and column where that value starts | `tests/line_tests.blood` |
+| 26 | A value of an enum with `untagged` is read back as the same variant, in every format | `tests/untagged_tests.blood` |
+| 27 | A value with limits, such as `min` or `max_len`, is read if it's inside them, and refused otherwise. NaN is in no range | `tests/limit_tests.blood`, and examples in `tests/rules_tests.blood` |
 
 **Exceptions:**
 
 - JSON has no NaN or infinity. They're written as `null`, as `std.Json` does, so 1 and 17 leave them out.
 - `Option<Option<T>>` can't tell its two empty values apart.
-- TOML and YAML text that's cut short can still be valid, so 12 leaves them out.
+- Limits such as `min` only check what's read, so 1 and 7 don't hold for a value that the program set outside them. They hold for a refined type, which can't have such a value.
 
 ## Format details
 

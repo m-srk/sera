@@ -10,15 +10,18 @@ namespace sera
     sera.internal.map, sera.internal.name, sera.internal.blob,
     sera.internal.w_map, sera.internal.w_name, sera.internal.w_blob, sera.internal.w_whole, sera.internal.w_tape, sera.internal.one_if,
     sera.internal.gap, sera.internal.has_value, sera.internal.has_text, sera.internal.has_items, sera.internal.has_entries,
-    sera.internal.enter, sera.internal.leave, sera.internal.open_map, sera.internal.key,
+    sera.internal.enter, sera.internal.leave, sera.internal.here, sera.internal.open_map, sera.internal.key,
     sera.internal.same, sera.internal.is_name, sera.internal.skip, sera.internal.fill, sera.internal.fill_blob,
     sera.internal.once, sera.internal.within, sera.internal.keep,
     sera.internal.finish, sera.internal.finish_plain, sera.internal.finish_or,
+    sera.internal.take_in, sera.internal.outside,
+    sera.internal.next_is, sera.internal.no_kind, sera.internal.not_merged,
     sera.internal.no_items, sera.internal.no_entries,
     sera.internal.is_bare, sera.internal.open_variant, sera.internal.find_tag,
     sera.internal.expect_shape, sera.internal.no_variant, sera.internal.unit_fields,
     sera.internal.unknown, sera.internal.open_growing, sera.internal.merge, sera.internal.no_extra,
-    sera.internal.hold, sera.internal.take_merged, sera.internal.leftover, sera.Tape,
+    sera.internal.hold, sera.internal.take_merged, sera.internal.leftover, sera.internal.none_held, sera.Tape, sera.Held,
+    sera.internal.fill_number, sera.internal.fill_text, sera.internal.fill_items,
 ])
 pub trait Model {
     fn put(x: Self, mut out: Tape);

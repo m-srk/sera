@@ -1,0 +1,100 @@
+/// Limits on random numbers, and refined types. `rules_tests.blood` has the limits' examples.
+namespace sera_tests
+
+pub type Percent = u8 where self <= 100
+pub type Ratio = f64 where 0.0 <= self && self <= 1.0
+pub type Offset = i32 where -10 <= self && self <= 10
+
+@derive(sera.Model)
+pub struct Pool {
+    @sera.Model(min: 1, max: 64) pub workers: u32 = 4
+    @sera.Model(min: 1) pub port: Option<u16>
+    @sera.Model(max: 1) pub load: f64 = 0.5
+    @sera.Model(min: -5, max: -1, alias: "shift") pub back: Option<i8>
+    pub fill: Percent = Percent(80)
+    pub ratio: Option<f64>
+}
+
+@derive(sera.Model)
+pub struct Dial { pub fill: Percent, pub ratio: Ratio, pub offset: Offset }
+
+@derive(sera.Model)
+pub enum Speed { Fixed { @sera.Model(min: 1, max: 10) rate: u8, part: Ratio }, Auto }
+
+test "a number outside its limits is refused, with the limits" {
+    assert why_json<Pool>("{}") == "ok"
+    assert why_json<Pool>("{\"workers\":64,\"port\":1,\"load\":1,\"back\":-1,\"fill\":100}") == "ok"
+    assert why_json<Pool>("{\"port\":null,\"load\":-1e9}") == "ok"
+    assert why_json<Pool>("{\"workers\":0}") == "workers: expected a number from 1 to 64, found 0"
+    assert why_json<Pool>("{\"workers\":65}") == "workers: expected a number from 1 to 64, found 65"
+    assert why_json<Pool>("{\"workers\":-1}") == "workers: expected a number from 1 to 64, found -1"
+    assert why_json<Pool>("{\"workers\":true}") == "workers: expected an unsigned integer in range, found true"
+    assert why_json<Pool>("{\"port\":0}") == "port: expected a number of at least 1, found 0"
+    assert why_json<Pool>("{\"port\":65536}") == "port: expected an unsigned integer in range, found 65536"
+    assert why_json<Pool>("{\"load\":1.5}") == "load: expected a number of at most 1, found 1.5"
+    assert why_json<Pool>("{\"load\":2}") == "load: expected a number of at most 1, found 2"
+    assert why_json<Pool>("{\"shift\":0}") == "back: expected a number from -5 to -1, found 0"
+    assert why_json<Pool>("{\"back\":-6}") == "back: expected a number from -5 to -1, found -6"
+    assert why_json<Pool>("{\"workers\":1,\"workers\":2}") != "ok"
+    assert why_toml<Pool>("load = nan") == "line 1 col 8: load: expected a number of at most 1, found NaN"
+    assert why_toml<Pool>("workers = 2\nworkers2 = 1\nport = 0") == "line 3 col 8: port: expected a number of at least 1, found 0"
+}
+
+test "a refined type is checked by its own rule" {
+    assert sera_json.decode<Pool>("{}")?.fill == 80
+    assert why_json<Pool>("{\"fill\":101}") == "fill: expected Percent (self <= 100), found 101"
+    assert why_json<Pool>("{\"fill\":300}") == "fill: expected an unsigned integer in range, found 300"
+    assert why_toml<Pool>("# x\nfill = 101") == "line 2 col 8: fill: expected Percent (self <= 100), found 101"
+    let dial = "{\"fill\":5,\"ratio\":0.25,\"offset\":-3}"
+    assert sera_json.encode(sera_json.decode<Dial>(dial)?)? == dial
+    assert why_json<Dial>("{\"fill\":5,\"offset\":1}") == "expected a field `ratio`"
+    assert why_json<Dial>("{\"fill\":5,\"fill\":5}").ends_with("only once")
+    assert why_json<Speed>("{\"Fixed\":{\"rate\":11,\"part\":0}}") == "Fixed.rate: expected a number from 1 to 10, found 11"
+    assert why_json<Speed>("{\"Fixed\":{\"rate\":10,\"part\":1.5}}") == "Fixed.part: expected Ratio (0.0 <= self && self <= 1.0), found 1.5"
+}
+
+@derive(sera.Model, std.Draw)
+pub struct AnyNumbers { pub a: i64, pub b: u64, pub c: f64, pub d: Option<i64> }
+@derive(sera.Model)
+pub struct Limited {
+    @sera.Model(min: -100, max: 1000) pub a: i64
+    @sera.Model(min: 3) pub b: u64
+    @sera.Model(min: -2, max: 2) pub c: f64
+    @sera.Model(max: -1) pub d: Option<i64>
+}
+
+test "invariant 27: a number with limits is read if it's inside them, and refused otherwise" (_seed: u64, mut t: std.Tape) {
+    let x: AnyNumbers = t.draw()
+    // Small numbers most of the time, so that both sides of a limit come up.
+    if t.pick(4) != 0 { x.a = t.uint_span(0, 1400).to_i64() - 200 }
+    if t.pick(4) != 0 { x.b = t.uint_span(0, 6) }
+    if t.pick(4) != 0 { x.c = (t.uint_span(0, 12).to_f64() - 6.0) / 2.0 }
+    if t.pick(4) != 0 { x.d = .Some(t.uint_span(0, 4).to_i64() - 2) }
+    let a = x.a >= -100 && x.a <= 1000
+    let b = x.b >= 3
+    let c = x.c >= -2.0 && x.c <= 2.0
+    let d = match x.d { .Some(v) => v <= -1, .None => true }
+    let bytes = sera_cbor.encode(x)
+    match (try sera_cbor.decode<Limited>(bytes)).ok() {
+        .Some(y) => { assert a && b && c && d; assert std.bytes.eq(bytes, sera_cbor.encode(y)) },
+        .None => assert !(a && b && c && d),
+    }
+}
+
+priv fn any_dial(mut t: std.Tape) -> Dial {
+    Dial {
+        fill: Percent(t.uint_span(0, 100).to_u8()),
+        ratio: Ratio(t.uint_span(0, 1000).to_f64() / 1000.0),
+        offset: Offset(t.uint_span(0, 20).to_i32() - 10),
+    }
+}
+
+test "property: refined types survive every format" (_seed: u64, mut t: std.Tape) {
+    let x = any_dial(mut t)
+    let c = sera_cbor.encode(x)
+    assert std.bytes.eq(c, sera_cbor.encode(sera_cbor.decode<Dial>(c)?))
+    assert std.bytes.eq(c, sera_cbor.encode(sera_msgpack.decode<Dial>(sera_msgpack.encode(x)?)?))
+    assert std.bytes.eq(c, sera_cbor.encode(sera_json.decode<Dial>(sera_json.encode(x)?)?))
+    assert std.bytes.eq(c, sera_cbor.encode(sera_toml.decode<Dial>(sera_toml.encode(x)?)?))
+    assert std.bytes.eq(c, sera_cbor.encode(sera_yaml.decode<Dial>(sera_yaml.encode(x)?)?))
+}

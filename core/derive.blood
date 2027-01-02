@@ -3,10 +3,11 @@ namespace sera
 
 /// Options in `@sera.Model(..)`. Where each one goes:
 ///
-/// - **Field:** `rename`, `alias`, `bytes`, `skip`, `omit_empty`, `flatten`, `put`, `take`
-/// - **Variant:** `rename`, `alias`
+/// - **Field:** `rename`, `alias`, `bytes`, `skip`, `omit_empty`, `flatten`, `put`, `take`,
+///   `min`, `max`, `min_len`, `max_len`, `min_items`, `max_items`
+/// - **Variant:** `rename`, `alias`, but not with `untagged`
 /// - **Struct:** `rename_all`, `deny_unknown_fields`
-/// - **Enum:** `rename_all`, `rename_all_fields`, `tag`, `deny_unknown_fields`
+/// - **Enum:** `rename_all`, `rename_all_fields`, `tag`, `untagged`, `deny_unknown_fields`
 ///
 /// `put` and `take` aren't listed below, because they name functions. They replace a field's own
 /// `sera.Model`, so its type doesn't need one:
@@ -36,11 +37,24 @@ pub struct Attrs {
     /// Write the variant's name as a field with this name, next to the variant's own fields:
     /// `{"type": "Circle", "radius": 1.0}` with `tag: "type"`.
     pub tag: str = ""
+    /// Write a variant as its value alone, and pick it by the kind of value when reading: a bool, an
+    /// integer, a float, text, a sequence or a map. `Path(str)` and `Full { path: str, rev: str }` take
+    /// `"x"` and `{"path": "x", "rev": "y"}`. Two variants of one kind are refused.
+    pub untagged: bool = false
     /// Merge the fields of this struct, enum with `tag` or map into the type it's in. A map takes
     /// all the fields that nothing else knows.
     pub flatten: bool = false
     /// Fail on a field that the type doesn't have, instead of skipping it.
     pub deny_unknown_fields: bool = false
+    /// Limits on an integer, a float, or an `Option` of one, both inclusive. Checked when reading.
+    pub min: i64 = 0
+    pub max: i64 = 0
+    /// Limits on the number of characters in a `str`, or an `Option` of one.
+    pub min_len: u64 = 0
+    pub max_len: u64 = 0
+    /// Limits on the number of items in a `Vec`, or an `Option` of one.
+    pub min_items: u64 = 0
+    pub max_items: u64 = 0
 }
 
 @derive(Copy)
@@ -49,6 +63,14 @@ priv enum Empty { No, Opt, Text, List, Table }
 /// Whether a field is merged, and as what.
 @derive(Copy)
 priv enum Flat { No, Record, Rest }
+
+/// What the limits on a field are about.
+@derive(Copy)
+priv enum Limit { No, Number, Text, Items }
+
+/// The limits on a field. `min` and `max` mean nothing unless `has_min` and `has_max` are set.
+@derive(Copy)
+priv struct Rule { priv limit: Limit, priv has_min: bool, priv min: i64, priv has_max: bool, priv max: i64 }
 
 priv struct Slot {
     priv field: std.meta.Field
@@ -62,6 +84,7 @@ priv struct Slot {
     priv is_option: bool
     priv put_fn: Option<std.meta.Def>
     priv take_fn: Option<std.meta.Def>
+    priv rule: Rule
 }
 
 /// The tag field of an enum with `tag`, and the variant's name to put in it.
@@ -124,12 +147,95 @@ priv fn flat_kind(s: std.meta.Schema, f: std.meta.Field) -> Flat fails { std.met
             },
             std.meta.DefShape.Enum { .. } => {
                 if std.meta.is_instance(s, f.ty, "std.Option", 1) { fail refuse(f.name, what) }
+                if std.meta.has_attr(std.meta.def_attrs(s, def), "untagged")? { fail refuse(f.name, what) }
                 .Record
             },
             _ => fail refuse(f.name, what),
         },
         _ => fail refuse(f.name, what),
     }
+}
+
+priv fn no_rule() -> Rule { Rule { limit: .No, has_min: false, min: 0, has_max: false, max: 0 } }
+
+/// A float holds every whole number up to this one (2^53), and not every one above it.
+const EXACT: i64 = 9007199254740992
+
+/// The limits in a field's options, refusing ones that don't fit its type.
+priv fn rule_of(s: std.meta.Schema, f: std.meta.Field) -> Rule fails { std.meta.Refused } {
+    let rule = no_rule()
+    for kind in [Limit.Number, Limit.Text, Limit.Items] {
+        let (low, high) = limit_names(kind)
+        let has_min = std.meta.has_attr(f.attrs, low)?
+        let has_max = std.meta.has_attr(f.attrs, high)?
+        if !has_min && !has_max { continue }
+        let min = std.meta.attr_int(f.attrs, low, 0)?
+        let max = std.meta.attr_int(f.attrs, high, 0)?
+        check_limit_type(s, f, kind)?
+        if kind is .Number {
+            if is_float(s, limited_ty(s, f)) && (min < -EXACT || min > EXACT || max < -EXACT || max > EXACT) {
+                fail refuse(f.name, "on a float, `min` and `max` must be from -${EXACT} to ${EXACT}, where whole numbers are exact")
+            }
+        }
+        if has_min && has_max && min > max { fail refuse(f.name, "`${low}` is above `${high}`") }
+        // Each kind needs another type, so a field that gets here twice was refused above.
+        rule = Rule { limit: kind, has_min, min, has_max, max }
+    }
+    rule
+}
+
+priv fn limit_names(kind: Limit) -> (str, str) {
+    match kind {
+        .Text => ("min_len", "max_len"),
+        .Items => ("min_items", "max_items"),
+        _ => ("min", "max"),
+    }
+}
+
+/// The type that a field's limits are about: for an `Option`, the one in it.
+priv fn limited_ty(s: std.meta.Schema, f: std.meta.Field) -> std.meta.Ty {
+    if std.meta.instance_item(s, f.ty, "std.Option") is .Some(item) { item } else { f.ty }
+}
+
+priv fn is_float(s: std.meta.Schema, ty: std.meta.Ty) -> bool {
+    std.meta.ty_node(s, ty) is std.meta.TyNode.Scalar { kind: std.meta.Scalar.F32 | std.meta.Scalar.F64 }
+}
+
+priv fn check_limit_type(s: std.meta.Schema, f: std.meta.Field, kind: Limit) fails { std.meta.Refused } {
+    let ty = limited_ty(s, f)
+    let (fits, want) = match kind {
+        .Text => (std.meta.is_str(s, ty), "a `str` field, or an `Option` of one"),
+        .Items => (std.meta.is_instance(s, ty, "std.Vec", 1), "a `Vec` field, or an `Option` of one"),
+        _ => (match std.meta.ty_node(s, ty) {
+            std.meta.TyNode.Scalar { kind: std.meta.Scalar.F16 | std.meta.Scalar.Bool } => false,
+            std.meta.TyNode.Scalar { .. } => true,
+            _ => false,
+        }, "an integer, `f32` or `f64` field, or an `Option` of one"),
+    }
+    let (low, high) = limit_names(kind)
+    if !fits { fail refuse(f.name, "`${low}` and `${high}` need ${want}") }
+}
+
+/// Whether a default keeps the field's own limits. Blood only shows a deriver a plain literal: a
+/// negative number or a list is an expression, which can't be checked here.
+priv fn literal_fits(value: std.meta.Literal, rule: Rule) -> bool {
+    let n: f64 = match value {
+        .U8 { value } => value.to_f64(),
+        .U16 { value } => value.to_f64(),
+        .U32 { value } => value.to_f64(),
+        .U64 { value } => value.to_f64(),
+        .I8 { value } => value.to_f64(),
+        .I16 { value } => value.to_f64(),
+        .I32 { value } => value.to_f64(),
+        .I64 { value } => value.to_f64(),
+        .F32 { bits } => std.f32.from_bits(bits).to_f64(),
+        .F64 { bits } | .Float { bits } => std.f64.from_bits(bits),
+        // The upper and lower half of an `i128`.
+        .Int { high, low } => high.to_f64() * 18446744073709551616.0 + low.to_f64(),
+        .Str { value } => if rule.limit is .Text { let n: u64 = 0; for _ in value.chars() { n += 1 }; n.to_f64() } else { return true },
+        _ => return true,
+    }
+    (!rule.has_min || n >= rule.min.to_f64()) && (!rule.has_max || n <= rule.max.to_f64())
 }
 
 /// Adds a name that reading accepts, refusing one that's taken.
@@ -143,7 +249,7 @@ priv fn slots_of(s: std.meta.Schema, fields: Vec<std.meta.Field>, case: str, tag
     if tag != "" { seen.insert(tag.clone()) }
     let has_rest = false
     for f in fields {
-        check_place(f.attrs, f.name, "a field", ["rename", "alias", "bytes", "skip", "omit_empty", "flatten", "put", "take"])?
+        check_place(f.attrs, f.name, "a field", ["rename", "alias", "bytes", "skip", "omit_empty", "flatten", "put", "take", "min", "max", "min_len", "max_len", "min_items", "max_items"])?
         let kind = empty_kind(s, f.ty)
         let is_option = kind is .Opt
         let skip = std.meta.attr_bool(f.attrs, "skip")?
@@ -152,7 +258,7 @@ priv fn slots_of(s: std.meta.Schema, fields: Vec<std.meta.Field>, case: str, tag
             if f.default is std.meta.Default.Required && !is_option {
                 fail refuse(f.name, "a field with `skip` needs a default, or to be an `Option`")
             }
-            out.push(Slot { field: f.clone(), wire: "", alias: "", blob: false, skip, flat: .No, omit: .No, is_option, put_fn: .None, take_fn: .None })
+            out.push(Slot { field: f.clone(), wire: "", alias: "", blob: false, skip, flat: .No, omit: .No, is_option, put_fn: .None, take_fn: .None, rule: no_rule() })
             continue
         }
         if std.meta.attr_bool(f.attrs, "flatten")? {
@@ -163,12 +269,26 @@ priv fn slots_of(s: std.meta.Schema, fields: Vec<std.meta.Field>, case: str, tag
                 if has_rest { fail refuse(f.name, "only one map can be merged, because it takes everything that's left") }
                 has_rest = true
             }
-            out.push(Slot { field: f.clone(), wire: f.name.clone(), alias: "", blob: false, skip, flat, omit: .No, is_option, put_fn: .None, take_fn: .None })
+            out.push(Slot { field: f.clone(), wire: f.name.clone(), alias: "", blob: false, skip, flat, omit: .No, is_option, put_fn: .None, take_fn: .None, rule: no_rule() })
             continue
         }
         let put_fn = std.meta.attr_fn(f.attrs, "put")?
         let take_fn = std.meta.attr_fn(f.attrs, "take")?
-        if f.refined is .Some(_) { fail refuse(f.name, "`sera.Model` doesn't support refined types yet") }
+        if f.refined is .Some(r) {
+            if put_fn.is_none() || take_fn.is_none() {
+                let number = std.meta.ty_node(s, r.base) is std.meta.TyNode.Scalar { kind } && is_integer(kind) || is_float(s, r.base)
+                if !number { fail refuse(f.name, "`sera.Model` only supports a refined type that is a number") }
+            }
+        }
+        let rule = rule_of(s, f)?
+        if !(rule.limit is .No) {
+            for other in ["bytes", "put", "take"] {
+                if std.meta.has_attr(f.attrs, other)? { fail refuse(f.name, "limits such as `min` don't go together with `${other}`") }
+            }
+        }
+        if f.default is std.meta.Default.Literal { value } && !literal_fits(value, rule) {
+            fail refuse(f.name, "the default breaks the field's own limits")
+        }
         let wire = wire_name(f.attrs, f.name, case)?
         let alias = text_option(f.attrs, "alias", f.name)?
         claim(mut seen, wire, f.name, "fields")?
@@ -179,11 +299,14 @@ priv fn slots_of(s: std.meta.Schema, fields: Vec<std.meta.Field>, case: str, tag
         let omit: Empty = if std.meta.attr_bool(f.attrs, "omit_empty")? { kind } else { .No }
         if std.meta.attr_bool(f.attrs, "omit_empty")? {
             if omit is .No { fail refuse(f.name, "`omit_empty` needs an `Option`, `str`, `Vec` or `Map` field") }
+            if (rule.limit is .Text || rule.limit is .Items) && !is_option && rule.min > 0 {
+                fail refuse(f.name, "`omit_empty` would leave out a value that `min_len` or `min_items` forbids, and reading would accept it")
+            }
             if f.default is std.meta.Default.Literal { value } && !(value is std.meta.Literal.Str { value: "" }) {
                 fail refuse(f.name, "`omit_empty` would turn an empty value into this default when it's read back")
             }
         }
-        out.push(Slot { field: f.clone(), wire, alias, blob, skip, flat: .No, omit, is_option, put_fn, take_fn })
+        out.push(Slot { field: f.clone(), wire, alias, blob, skip, flat: .No, omit, is_option, put_fn, take_fn, rule })
     }
     out
 }
@@ -260,6 +383,12 @@ priv fn put_record(mut b: std.meta.Builder, s: std.meta.Schema, slots: Vec<Slot>
             }
         } else if slot.blob {
             quote { $(blob)(mut $out, $v) }
+        } else if slot.field.refined is .Some(r) {
+            // `sera.Model` is the base type's.
+            let plain_name = std.meta.numbered("plain", i)
+            let plain = std.meta.local(mut b, plain_name)
+            let write = if direct { quote { $model.write($plain, mut $out) } } else { quote { $model.put($plain, mut $out) } }
+            std.meta.let_expr(mut b, plain_name, r.base, v, write)
         } else if direct {
             quote { $model.write($v, mut $out) }
         } else if slot.is_option && slot.field.default is std.meta.Default.Required {
@@ -309,6 +438,9 @@ priv fn take_record(mut b: std.meta.Builder, s: std.meta.Schema, slots: Vec<Slot
     let str_ty = std.meta.push_ty(mut b, std.meta.TyNode.Str)
     let u64_ty = std.meta.u64_ty(mut b)
     let steps: Vec<std.meta.Step> = []
+    let here = std.meta.declared_use(s, "sera.internal.here")?
+    let start_name = "start_".concat(mark)
+    let start = std.meta.local(mut b, start_name)
     let key_name = "key_".concat(mark)
     let len_name = "len_".concat(mark)
     let slot_name = "slot_".concat(mark)
@@ -345,6 +477,15 @@ priv fn take_record(mut b: std.meta.Builder, s: std.meta.Schema, slots: Vec<Slot
                 }
             } else if slots[i].blob {
                 quote { $(fill_blob)(mut $c, mut $slot, $wire, $inside)? }
+            } else if slots[i].field.refined is .Some(r) {
+                let std.meta.TyNode.Named { def: refined, .. } = std.meta.ty_node(s, slots[i].field.ty) else { fail refuse(slots[i].field.name, "a refined type without a name") }
+                let take_in = std.meta.declared_use(s, "sera.internal.take_in")?
+                let outside = std.meta.declared_use(s, "sera.internal.outside")?
+                let what = std.meta.str_lit(mut b, std.meta.refined_what(r))
+                let value = std.meta.refine_guard(mut b, "raw_".concat(mark), refined, r, quote { $(take_in)(mut $c, $wire, $inside)? }, quote { fail $(outside)($c, $what, $wire, $inside) })
+                quote { $(once)($c, $slot, $wire, $inside)?; $slot = $opt.Some { value: $value } }
+            } else if !(slots[i].rule.limit is .No) {
+                fill_ruled(mut b, s, slots[i].rule, c, slot, wire, inside)?
             } else {
                 quote { $(fill)(mut $c, mut $slot, $wire, $inside)? }
             }
@@ -369,15 +510,16 @@ priv fn take_record(mut b: std.meta.Builder, s: std.meta.Schema, slots: Vec<Slot
     checks.push(std.meta.let_expr(mut b, key_name, str_ty, quote { $(key_fn)(mut $c, $inside)? }, other))
     let chain = quote { ..$checks; }
     if merges {
-        let no_extra = std.meta.declared_use(s, "sera.internal.no_extra")?
-        let tape_ty = std.meta.named_ty(mut b, std.meta.declared_use(s, "sera.Tape")?)
-        steps.push(std.meta.Step.Let { name: extra_name.clone(), ty: tape_ty, value: quote { $(no_extra)() } })
+        let none_held = std.meta.declared_use(s, "sera.internal.none_held")?
+        let held_ty = std.meta.named_ty(mut b, std.meta.declared_use(s, "sera.Held")?)
+        steps.push(std.meta.Step.Let { name: extra_name.clone(), ty: held_ty, value: quote { $(none_held)() } })
     }
     for i in 0..slots.len() {
         if slots[i].skip || !(slots[i].flat is .No) { continue }
         let ty = std.meta.push_ty(mut b, std.meta.TyNode.Named { def: opt, args: [slots[i].field.ty] })
         steps.push(std.meta.Step.Let { name: std.meta.numbered(slot_name, i), ty, value: quote { $opt.None {} } })
     }
+    steps.push(std.meta.Step.Let { name: start_name, ty: u64_ty, value: quote { $(here)($c) } })
     steps.push(std.meta.Step.Let { name: len_name.clone(), ty: u64_ty, value: quote { $(open_map)(mut $c, $inside)? } })
     steps.push(std.meta.Step.Let { name: next_name.clone(), ty: u64_ty, value: quote { 0u64 } })
     let len = std.meta.local(mut b, len_name)
@@ -389,7 +531,7 @@ priv fn take_record(mut b: std.meta.Builder, s: std.meta.Schema, slots: Vec<Slot
         for rest in [false, true] {
             for i in 0..slots.len() {
                 if slots[i].flat is .No || (slots[i].flat is .Rest) != rest { continue }
-                let value = quote { $(take_merged)($c, mut $extra, $inside)? }
+                let value = quote { $(take_merged)($c, mut $extra, $start, $inside)? }
                 steps.push(std.meta.Step.Let { name: std.meta.numbered("done_".concat(mark), i), ty: slots[i].field.ty, value })
             }
         }
@@ -410,7 +552,12 @@ priv fn take_record(mut b: std.meta.Builder, s: std.meta.Schema, slots: Vec<Slot
         let fallback: Option<std.meta.Expr> = if !(slots[i].omit is .No) {
             .Some(empty_value(mut b, s, slots[i].omit)?)
         } else if slots[i].field.default is std.meta.Default.Literal { value: lit } {
-            .Some(std.meta.push_expr(mut b, std.meta.ExprNode.Lit { lit: lit.clone() }))
+            let plain = std.meta.push_expr(mut b, std.meta.ExprNode.Lit { lit: lit.clone() })
+            if slots[i].field.refined.is_some() && std.meta.ty_node(s, slots[i].field.ty) is std.meta.TyNode.Named { def, .. } {
+                .Some(std.meta.refined_value(mut b, def, plain))
+            } else {
+                .Some(plain)
+            }
         } else if slots[i].is_option {
             .Some(quote { $opt.None {} })
         } else {
@@ -418,10 +565,10 @@ priv fn take_record(mut b: std.meta.Builder, s: std.meta.Schema, slots: Vec<Slot
         }
         let value = if fallback is .Some(other) {
             if slots[i].skip { other } else { quote { $(finish_or)(move $slot, $other) } }
-        } else if slots[i].blob || slots[i].take_fn.is_some() {
-            quote { $(finish_plain)($c, move $slot, $wire, $inside)? }
+        } else if slots[i].blob || slots[i].take_fn.is_some() || slots[i].field.refined.is_some() {
+            quote { $(finish_plain)($start, move $slot, $wire, $inside)? }
         } else {
-            quote { $(finish)($c, move $slot, $wire, $inside)? }
+            quote { $(finish)($start, move $slot, $wire, $inside)? }
         }
         // Straight into the value that's built: a local for each field would nest twice as deep.
         inits.push(std.meta.FieldInit { name: slots[i].field.name.clone(), value })
@@ -443,6 +590,24 @@ priv fn take_record(mut b: std.meta.Builder, s: std.meta.Schema, slots: Vec<Slot
         return std.meta.seq(mut b, steps, quote { move $whole })
     }
     fail refuse(slots[computed[0]].field.name, "in a variant, `sera.Model` only supports a default that is a plain literal")
+}
+
+/// Reads a field that has limits, and fails if its token breaks them.
+priv fn fill_ruled(mut b: std.meta.Builder, s: std.meta.Schema, rule: Rule, c: std.meta.Expr, slot: std.meta.Expr, wire: std.meta.Expr, inside: std.meta.Expr) -> std.meta.Expr fails { std.meta.Refused } {
+    let has_min = std.meta.bool_lit(mut b, rule.has_min)
+    let has_max = std.meta.bool_lit(mut b, rule.has_max)
+    let fill = std.meta.declared_use(s, match rule.limit {
+        .Text => "sera.internal.fill_text",
+        .Items => "sera.internal.fill_items",
+        _ => "sera.internal.fill_number",
+    })?
+    let (min, max) = if rule.limit is .Number {
+        (std.meta.push_expr(mut b, std.meta.ExprNode.LitI64 { value: rule.min }), std.meta.push_expr(mut b, std.meta.ExprNode.LitI64 { value: rule.max }))
+    } else {
+        // Never negative: they're `u64` in `Attrs`, which Blood checks.
+        (std.meta.u64_lit(mut b, rule.min.to_u64()), std.meta.u64_lit(mut b, rule.max.to_u64()))
+    }
+    quote { $(fill)(mut $c, mut $slot, $has_min, $min, $has_max, $max, $wire, $inside)? }
 }
 
 priv fn empty_value(mut b: std.meta.Builder, s: std.meta.Schema, kind: Empty) -> std.meta.Expr fails { std.meta.Refused } {
@@ -486,9 +651,18 @@ priv fn model_impl(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.R
             (put_record(mut b, s, slots, std.meta.struct_ops(0, fields), .None, false)?, take_record(mut b, s, slots, "", "", "", "", strict)?, write)
         },
         std.meta.DefShape.Enum { variants, .. } => {
-            check_place(head, "", "an enum", ["rename_all", "rename_all_fields", "tag", "deny_unknown_fields"])?
+            check_place(head, "", "an enum", ["rename_all", "rename_all_fields", "tag", "untagged", "deny_unknown_fields"])?
             let tag = text_option(head, "tag", "")?
-            let (put, read, write, merges) = enum_bodies(mut b, s, variants, case, case_option(head, "rename_all_fields")?, tag, strict)?
+            let untagged = std.meta.attr_bool(head, "untagged")?
+            if untagged {
+                if tag != "" { fail refuse("", "`tag` and `untagged` don't go together") }
+                if case != "" { fail refuse("", "`untagged` doesn't write the names of variants, so `rename_all` does nothing. For fields, it's `rename_all_fields`") }
+            }
+            let (put, read, write, merges) = if untagged {
+                untagged_bodies(mut b, s, variants, case_option(head, "rename_all_fields")?, strict)?
+            } else {
+                enum_bodies(mut b, s, variants, case, case_option(head, "rename_all_fields")?, tag, strict)?
+            }
             (put, read, if merges { from_tokens } else { write })
         },
         _ => fail refuse("", "`sera.Model` needs a struct or an enum"),
@@ -605,6 +779,126 @@ priv fn enum_bodies(mut b: std.meta.Builder, s: std.meta.Schema, variants: Vec<s
         steps.push(std.meta.Step.Let { name: "variant_tag", ty: str_ty, value: quote { $(find_tag)($c, $tag_key)? } })
     }
     (quote { match $x { ..$arms } }, std.meta.seq(mut b, steps, chain), quote { match $x { ..$direct_arms } }, merges)
+}
+
+priv fn is_integer(kind: std.meta.Scalar) -> bool {
+    match kind {
+        .U8 | .U16 | .U32 | .U64 | .I8 | .I16 | .I32 | .I64 => true,
+        _ => false,
+    }
+}
+
+/// The kinds of value, as bits. `sera.internal.next_is` gives the same ones to tokens.
+priv const KINDS: [(u64, str); 6] = [
+    (1, "a bool"), (2, "an integer"), (4, "a float"), (8, "text"), (16, "a sequence"), (32, "a map"),
+]
+
+/// What a type is written as, as bits. A struct counts as a map, and an enum goes by its options,
+/// because a deriver can't see that a type has a hand-written `sera.Model` that does otherwise.
+priv fn kinds_of(s: std.meta.Schema, ty: std.meta.Ty, owner: str) -> u64 fails { std.meta.Refused } {
+    if std.meta.instance_item(s, ty, "std.Box") is .Some(item) { return kinds_of(s, item, owner)? }
+    for path in ["std.Vec", "std.Set", "std.BTreeSet"] { if std.meta.is_instance(s, ty, path, 1) { return 16 } }
+    for path in ["std.Map", "std.OrderedMap", "std.BTreeMap"] { if std.meta.is_instance(s, ty, path, 2) { return 32 } }
+    if std.meta.is_instance(s, ty, "std.Option", 1) { fail refuse(owner, "a variant of an enum with `untagged` can't hold an `Option`. Put the `Option` around the enum") }
+    match std.meta.ty_node(s, ty) {
+        std.meta.TyNode.Bool => 1,
+        std.meta.TyNode.Str => 8,
+        std.meta.TyNode.Scalar { kind } => if is_integer(kind) { 2 } else if is_float(s, ty) { 4 } else { fail refuse(owner, "`untagged` can't tell what this type is written as") },
+        std.meta.TyNode.Tuple { .. } | std.meta.TyNode.Array { .. } => 16,
+        std.meta.TyNode.Named { def, .. } => match std.meta.def_info(s, def).shape {
+            std.meta.DefShape.Struct { .. } => 32,
+            std.meta.DefShape.Enum { variants, .. } => {
+                let attrs = std.meta.def_attrs(s, def)
+                if std.meta.has_attr(attrs, "untagged")? { fail refuse(owner, "an enum with `untagged` can't hold another one. Put the variants in one enum") }
+                if std.meta.has_attr(attrs, "tag")? { return 32 }
+                // A variant is its name, or a map from its name.
+                let kinds: u64 = 0
+                for v in variants { kinds = kinds | if v.fields.len() == 0 { 8 } else { 32 } }
+                kinds
+            },
+            _ => fail refuse(owner, "`untagged` can't tell what this type is written as"),
+        },
+        _ => fail refuse(owner, "`untagged` can't tell what this type is written as"),
+    }
+}
+
+/// `text or a map`, from the bits.
+priv fn kinds_text(kinds: u64) -> str {
+    let names: Vec<str> = []
+    for (bit, name) in KINDS { if kinds & bit != 0 { names.push(name.clone()) } }
+    let out = ""
+    for i in 0..names.len() {
+        if i > 0 { out.push(if i + 1 == names.len() { " or " } else { ", " }) }
+        out.push(names[i])
+    }
+    out
+}
+
+/// With `untagged`, a variant is its one value, or a map of its fields, without its name. Reading
+/// looks at what kind of value comes next. No two variants have the same kind, so their order
+/// never matters, and a value that's wrong inside gets the error of the variant it was meant for.
+priv fn untagged_bodies(mut b: std.meta.Builder, s: std.meta.Schema, variants: Vec<std.meta.Variant>, field_case: str, strict: bool) -> (std.meta.Expr, std.meta.Expr, std.meta.Expr, bool) fails { std.meta.Refused } {
+    let next_is = std.meta.declared_use(s, "sera.internal.next_is")?
+    let no_kind = std.meta.declared_use(s, "sera.internal.no_kind")?
+    let not_merged = std.meta.declared_use(s, "sera.internal.not_merged")?
+    let model = s.trait_def
+    let target = s.target
+    let x = std.meta.param(mut b, 0)
+    let c = std.meta.param(mut b, 0)
+    let out = std.meta.param(mut b, 1)
+    let all: u64 = 0
+    let kinds: Vec<u64> = []
+    for v in variants {
+        check_place(v.attrs, v.name, "a variant of an enum with `untagged`", [])?
+        if v.fields.len() == 0 { fail refuse(v.name, "a variant of an enum with `untagged` needs a value") }
+        if v.positional && v.fields.len() > 1 { fail refuse(v.name, "a variant of an enum with `untagged` holds one value or named fields") }
+        if v.positional {
+            check_place(v.fields[0].attrs, v.name, "the value of an enum with `untagged`", [])?
+            if v.fields[0].refined.is_some() { fail refuse(v.name, "an enum with `untagged` doesn't support refined types") }
+        }
+        let kind = if v.positional { kinds_of(s, v.fields[0].ty, v.name)? } else { 32 }
+        if all & kind != 0 { fail refuse(v.name, "two variants are written as ${kinds_text(all & kind)}, so reading couldn't tell them apart") }
+        all = all | kind
+        kinds.push(kind)
+    }
+    let arms: Vec<std.meta.MatchArm> = []
+    let direct_arms: Vec<std.meta.MatchArm> = []
+    let merges = false
+    let checks: Vec<std.meta.Expr> = [quote { $(not_merged)($c)? }]
+    for i in 0..variants.len() {
+        let v = variants[i]
+        // An integer is a float too, unless another variant is for integers.
+        let takes = if kinds[i] & 4 != 0 && all & 2 == 0 { kinds[i] | 2 } else { kinds[i] }
+        let mask = std.meta.u64_lit(mut b, takes)
+        let pat = std.meta.variant_bind_pat(mut b, target, v.name, "f_", v.fields)
+        let direct_pat = std.meta.variant_bind_pat(mut b, target, v.name, "f_", v.fields)
+        let ops = std.meta.local_ops("f_", v.fields)
+        if v.positional {
+            let value = std.meta.read_op(mut b, ops[0])
+            arms.push(std.meta.arm(mut b, pat, quote { $model.put($value, mut $out) }))
+            let direct_ops = std.meta.local_ops("f_", v.fields)
+            let direct_value = std.meta.read_op(mut b, direct_ops[0])
+            direct_arms.push(std.meta.arm(mut b, direct_pat, quote { $model.write($direct_value, mut $out) }))
+            let name = std.meta.numbered("value_", i)
+            let inits: Vec<std.meta.FieldInit> = [std.meta.FieldInit { name: "0", value: std.meta.local(mut b, name) }]
+            let make = build(mut b, target, v.name, move inits)
+            let read = std.meta.let_expr(mut b, name, v.fields[0].ty, quote { $model.take(mut $c)? }, make)
+            checks.push(quote { if $(next_is)($c, $mask) { return $read } else { () } })
+            continue
+        }
+        let slots = slots_of(s, v.fields, field_case, "")?
+        arms.push(std.meta.arm(mut b, pat, put_record(mut b, s, slots, ops, .None, false)?))
+        if has_merges(slots) { merges = true }
+        if !merges {
+            let direct_ops = std.meta.local_ops("f_", v.fields)
+            direct_arms.push(std.meta.arm(mut b, direct_pat, put_record(mut b, s, slots, direct_ops, .None, true)?))
+        }
+        let read = take_record(mut b, s, slots, v.name, "", std.meta.numbered("v", i).concat("_"), "", strict)?
+        checks.push(quote { if $(next_is)($c, $mask) { return $read } else { () } })
+    }
+    let wanted = std.meta.str_lit(mut b, kinds_text(all))
+    let read = quote { ..$checks; fail $(no_kind)($c, $wanted) }
+    (quote { match $x { ..$arms } }, read, quote { match $x { ..$direct_arms } }, merges)
 }
 
 /// The deriver behind `@derive(sera.Model)`.
