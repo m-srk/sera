@@ -39,7 +39,7 @@ Dep { name: "toml", source: .Blood }
 | `sera_msgpack` | `encode(x)?` gives `Vec<u8>` | `decode<T>(bytes)?` | `msgpack.Error`, `sera.Bad` |
 | `sera_cbor` | `encode(x)` gives `Vec<u8>` and can't fail | `decode<T>(bytes)?` | `cbor.Error`, `sera.Bad` |
 
-`sera.Bad.message()` is one line that says where the problem is, such as `limits.per_minute: expected an unsigned integer in range, found text`.
+`sera.Bad.message()` is one line that says where the problem is, such as `limits.per_minute: expected an unsigned integer in range, found text`. A newer Sera than 0.4.0 starts TOML errors with `line 7 col 13: `, and has them as `line` and `col`, so match on the end of a message and not on all of it.
 
 ## Example
 
@@ -72,7 +72,7 @@ priv fn load(text: str) -> str {
 test "a config file" {
     let good = "hostname = \"a.example\"\n[limits]\nburst = 5\n[store]\ntype = \"on_disk\"\npath = \"/tmp\""
     assert load(good) == "{\"host\":\"a.example\",\"limits\":{\"per_minute\":60,\"burst\":5},\"store\":{\"type\":\"on_disk\",\"path\":\"/tmp\"}}"
-    assert load("host = \"a\"\nprot = 1\nlimits = {}\nstore = { type = \"memory\" }") == "expected a known field, found `prot`"
+    assert load("host = \"a\"\nprot = 1\nlimits = {}\nstore = { type = \"memory\" }").ends_with("expected a known field, found `prot`")
 }
 ```
 
@@ -86,6 +86,12 @@ They go in `@sera.Model(..)`, below `@derive(sera.Model)` for a type, or in fron
 - **Field:** `rename: "x"`, `alias: "x"`, `omit_empty`, `skip`, `flatten`, `bytes` (binary data in a `Vec<u8>`), `put: f` and `take: g` (your own functions, for a type from another package)
 
 A field's default is Blood's own: `pub port: u16 = 8080`.
+
+These are on `main`, and not in 0.4.0:
+
+- **Enum:** `untagged` writes a variant as its value alone, so `enum Source { Path(str), Full { path: str } }` reads `"x"` and `{"path":"x"}`. Each variant has to be a different kind of value: a bool, an integer, a float, text, a sequence or a map.
+- **Field:** `min: 1`, `max: 64` for a number, `min_len` and `max_len` for a `str`, `min_items` and `max_items` for a `Vec`. They also go on an `Option` of one, and take whole numbers.
+- A field can have a refined number type, such as `type Percent = u8 where self <= 100`, but not inside an `Option` or a `Vec`.
 
 ## Watch out for
 

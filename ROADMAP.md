@@ -11,7 +11,7 @@ None of these needs a change in Blood.
 | Feature | Asked for in | Notes |
 |---|---|---|
 | Dates and times | #7262, #2627, #451 | Text in JSON, TOML and YAML, a timestamp in MessagePack, tags 0 and 1 in CBOR. `std.time` can't parse years outside 1678 to 2262 (#2627). |
-| Untagged enums | #2895 | Pick the variant by the kind of value. Two people asked, one for a config field that is text or a table. |
+| Line and column in JSON errors | No issue yet | As for TOML: look the place up only when reading fails. |
 | Tag and content in two fields | #2894 | `{"kind": "..", "data": ..}` |
 | A variant for values the enum doesn't know | #333 | Like Serde's `other`. |
 | Bytes as base64 or hex in text formats | #2892, #461 | Today a `bytes` field is a list of numbers there. |
@@ -34,9 +34,9 @@ None of these needs a change in Blood.
 |---|---|---|
 | Reading without the list of tokens, and JSON without it | Generic trait methods, #1532 | A `take` that works for any format has to be generic over the format. Reading is about twice as slow as hand-written code until then. |
 | Arrays of any length | Const generics, #234 (and #863) | Today: 1 to 16, 20, 24 and 32 items. |
-| Refined types | #3465, #1999, #7899, #11904, #12813 | Blood refuses them inside `Option` and `Vec` in a derive, skips the impls written for them, and a refined `str` can't be checked without a trap. |
+| Refined types that aren't numbers, or are inside an `Option` or a `Vec` | #3465, #1999, #7899, #11904, #12813 | Blood refuses them inside `Option` and `Vec` in a derive, skips the impls written for them, and a refined `str` can't be checked without a trap. A number as a field's own type works. |
 | Text borrowed from the input, without a copy | #652, and the rules for borrows in derives | The tape owns its text. |
-| Line and column in YAML errors | #7190 | A YAML node doesn't know where it came from. TOML may be possible: not checked yet. |
+| Line and column in YAML errors | #7190 | A YAML node doesn't know where it came from. |
 | Quick compiles for structs with hundreds of fields | #8887, #8222 | The time is spent in Blood's ownership check and grows much faster than the number of fields: 3 seconds for 160, 36 for 300. |
 | Knowing a field's default while deriving | No issue yet | A deriver only learns that a default exists, not what it is, unless it's a plain literal. So `omit_empty` and TOML's missing fields are checked when the program runs. |
 | Better messages when a field's type has no `sera.Model` | #12374 | A deriver can't ask whether a type implements a trait. |
@@ -51,4 +51,4 @@ None of these needs a change in Blood.
 
 ## Already there
 
-These were asked for in Blood's `std.Json` or its format packages, and Sera has them: one definition for every format (#2881), TOML and YAML to and from structs (#11489, #12413, #444), tuples (#4024), sets and sorted maps (#7794), `skip` (#7795), functions for a single field (#2892), keeping unknown fields with `flatten` on a map (#2891), paths in errors (#2887), a tagged enum that contains itself (#12462), type parameters with bounds and defaults (#968, #8502). `tests/reported_tests.blood` checks the ones that were bugs.
+These were asked for in Blood's `std.Json` or its format packages, and Sera has them: one definition for every format (#2881), TOML and YAML to and from structs (#11489, #12413, #444), tuples (#4024), sets and sorted maps (#7794), `skip` (#7795), functions for a single field (#2892), keeping unknown fields with `flatten` on a map (#2891), paths in errors (#2887), lines in TOML errors (#11489), untagged enums (#2895), a tagged enum that contains itself (#12462), type parameters with bounds and defaults (#968, #8502). `tests/reported_tests.blood` checks the ones that were bugs.
