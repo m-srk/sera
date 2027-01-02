@@ -33,6 +33,13 @@ test "direct: random values are written as their tokens are" (_seed: u64, mut t:
     assert direct_agrees(c) && encode_agrees(c)
 }
 
+test "direct: untagged enums and refined types are written as their tokens are" (_seed: u64, mut t: std.Tape) {
+    let s: Settings = t.draw()
+    assert direct_agrees(s) && encode_agrees(s)
+    let d = any_dial(mut t)
+    assert direct_agrees(d) && encode_agrees(d)
+}
+
 test "direct: merged structs are written as their tokens are" (_seed: u64, mut t: std.Tape) {
     let m: Merged = t.draw()
     assert direct_agrees(m) && encode_agrees(m)

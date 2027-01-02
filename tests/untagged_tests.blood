@@ -1,0 +1,129 @@
+/// Enums with `untagged`.
+namespace sera_tests
+
+/// The two asked for in https://github.com/anomalyco/blood/issues/2895.
+@derive(sera.Model)
+@sera.Model(untagged)
+pub enum Colors { One(str), Several(Vec<str>) }
+
+@derive(sera.Model)
+@sera.Model(untagged, deny_unknown_fields, rename_all_fields: "kebab-case")
+pub enum Source { Path(str), Full { path: str, rev: Option<str>, depth_limit: u8 = 1 } }
+
+@derive(sera.Model)
+pub struct Dependencies { pub deps: Map<str, Source>, pub color: Option<Colors> }
+
+priv fn why_json<T: sera.Model>(text: str) -> str {
+    try { let _ = sera_json.decode<T>(text)?; "ok" } catch { std.json.Bad { .. } => "syntax", e => e.message() }
+}
+
+test "a value picks the variant of its kind" {
+    assert sera_json.decode<Colors>("\"red\"")? is .One(c) && c == "red"
+    assert sera_json.decode<Colors>("[\"red\",\"blue\"]")? is .Several(c) && c.len() == 2
+    assert why_json<Colors>("null") == "expected text or a sequence, found null"
+    assert why_json<Colors>("[\"a\",1]") == "[1]: expected text, found 1"
+    assert sera_json.encode(Colors.One("red"))? == "\"red\""
+    assert sera_json.encode(Colors.Several(["a", "b"]))? == "[\"a\",\"b\"]"
+}
+
+test "a config field is text or a table" {
+    let text = "[deps]\na = \"../a\"\nb = { path = \"../b\", depth-limit = 3 }\n[deps.c]\npath = \"c\"\nrev = \"1\""
+    let d = sera_toml.decode<Dependencies>(text)?
+    assert sera_json.encode(d)? == "{\"deps\":{\"a\":\"../a\",\"b\":{\"path\":\"../b\",\"rev\":null,\"depth-limit\":3},\"c\":{\"path\":\"c\",\"rev\":\"1\",\"depth-limit\":1}},\"color\":null}"
+    assert sera_json.encode(sera_toml.decode<Dependencies>(sera_toml.encode(d)?)?)? == sera_json.encode(d)?
+    // A mistake inside gets its own error, not "no variant fits".
+    assert why_toml<Dependencies>("[deps]\na = \"../a\"\nb = { paht = \"../b\" }") == "line 3 col 7: deps[\"b\"]: expected a known field, found `paht`"
+    assert why_toml<Dependencies>("[deps]\nb = { rev = \"1\" }") == "line 2 col 5: deps[\"b\"]: expected a field `path`"
+    assert why_toml<Dependencies>("[deps]\nb = 5") == "line 2 col 5: deps[\"b\"]: expected text or a map, found 5"
+}
+
+/// Every kind of value has a variant here, and some variants hold more of the same type.
+@derive(sera.Model, std.Draw)
+@sera.Model(untagged)
+pub enum Setting {
+    Switch(bool)
+    Whole(i64)
+    Part(f64)
+    Name(str)
+    Many(Vec<Setting>)
+    /// No tables inside, because TOML writes those after the other values.
+    Group(Map<str, f64>)
+}
+
+/// Types of every other shape inside one.
+@derive(sera.Model, std.Draw)
+@sera.Model(tag: "is")
+pub enum Level { Low, High { by: u8 } }
+@derive(sera.Model, std.Draw)
+pub enum Word { Yes, No }
+@derive(sera.Model, std.Draw)
+@sera.Model(untagged)
+pub enum Rule { Word(Word), Level(Level), Pair((u8, str)), Ratio(f32) }
+@derive(sera.Model, std.Draw)
+@sera.Model(untagged)
+pub enum Target<T> { All(bool), Listed(Vec<T>), Ranged { from: u32, to: Option<u32>, @sera.Model(flatten) word: Extra } }
+@derive(sera.Model, std.Draw)
+pub struct Extra { pub extra: Option<str> }
+@derive(sera.Model, std.Draw)
+pub struct Settings { pub first: Setting, pub rules: Vec<Rule>, pub targets: Vec<Target<Rule>>, pub maybe: Option<Setting> }
+
+priv fn all_finite(s: Setting) -> bool {
+    match s {
+        .Part(v) => v.is_finite(),
+        .Many(items) => { for i in items { if !all_finite(i) { return false } }; true },
+        .Group(items) => { for v in items.values_view() { if !v.is_finite() { return false } }; true },
+        _ => true,
+    }
+}
+
+test "invariant 26: an untagged value comes back as the same variant, in every format" (_seed: u64, mut t: std.Tape) {
+    let x: Settings = t.draw()
+    // The tokens tell the variants apart, and CBOR keeps every token apart.
+    let want = sera_cbor.encode(x)
+    assert std.bytes.eq(want, sera_cbor.encode(sera_cbor.decode<Settings>(want)?))
+    assert std.bytes.eq(want, sera_cbor.encode(sera_msgpack.decode<Settings>(sera_msgpack.encode(x)?)?))
+    assert std.bytes.eq(want, sera_cbor.encode(sera_yaml.decode<Settings>(sera_yaml.encode(x)?)?))
+    assert std.bytes.eq(want, sera_cbor.encode(sera_toml.decode<Settings>(sera_toml.encode(x)?)?))
+    // JSON has no NaN or infinity.
+    if !all_finite(x.first) { t.reject(); return }
+    if x.maybe is .Some(m) && !all_finite(m) { t.reject(); return }
+    for r in x.rules { if r is .Ratio(v) && !v.is_finite() { t.reject(); return } }
+    for g in x.targets { if g is .Listed(l) { for r in l { if r is .Ratio(v) && !v.is_finite() { t.reject(); return } } } }
+    assert std.bytes.eq(want, sera_cbor.encode(sera_json.decode<Settings>(sera_json.encode(x)?)?))
+}
+
+test "an untagged value of no variant's kind fails" (_seed: u64, mut t: std.Tape) {
+    let tape = sera.Tape.new()
+    any_value(mut t, mut tape, 2)
+    let first = match tape.view_of()[0] { .Text(_) | .Seq(_) => true, _ => false }
+    let why = why_tape<Colors>(move tape)
+    if first { assert why == "ok" || why.starts_with("[") } else { assert why.starts_with("expected text or a sequence, found ") }
+}
+
+test "an integer is a float when no variant takes integers" {
+    assert sera_json.decode<Rule>("2")? is .Ratio(v) && v == 2.0f32
+    assert sera_json.decode<Setting>("2")? is .Whole(2)
+    assert sera_json.decode<Setting>("2.0")? is .Part(_)
+    // MessagePack and CBOR tell them apart, so there it's refused, as for any float.
+    assert (try sera_cbor.decode<Rule>(sera_cbor.encode(2u8))).ok() is .None
+}
+
+@derive(sera.Model)
+pub struct Wrap<T> { pub id: u8, @sera.Model(flatten) pub body: T }
+
+test "an untagged enum can't be merged through a type parameter either" {
+    assert why_json<Wrap<Extra>>("{\"id\":1}") == "ok"
+    assert why_json<Wrap<Source>>("{\"id\":1,\"path\":\"x\"}").starts_with("expected a struct, an enum with `tag` or a map for `flatten`")
+}
+
+test "untagged enums nest up to the same limit as everything else" {
+    let deep = ""
+    for _ in 0..60 { deep.push("[") }
+    deep.push("1")
+    for _ in 0..60 { deep.push("]") }
+    assert why_json<Setting>(deep) == "ok"
+    let too_deep = ""
+    for _ in 0..70 { too_deep.push("[") }
+    for _ in 0..70 { too_deep.push("]") }
+    assert why_json<Setting>(too_deep).ends_with("expected less nesting")
+}

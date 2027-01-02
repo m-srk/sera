@@ -1,0 +1,187 @@
+/// The line and column in an error from `sera_toml`.
+namespace sera_tests
+
+@derive(sera.Model)
+pub struct Engine { pub command: Vec<str>, pub timeout_s: u32 = 60 }
+
+/// The config file from https://github.com/anomalyco/blood/issues/11489, in short.
+@derive(sera.Model)
+@sera.Model(deny_unknown_fields)
+pub struct Harness { pub state_dir: str, pub default_engine: str, pub engines: Map<str, Engine> }
+
+priv fn why_toml<T: sera.Model>(text: str) -> str {
+    try { let _ = sera_toml.decode<T>(text)?; "ok" } catch {
+        toml.Error { line, col, .. } => "syntax $line:$col",
+        e => e.message(),
+    }
+}
+
+test "an error in a config file names the line and column" {
+    let good = "state_dir = \"s\"\ndefault_engine = \"fast\"\n\n[engines.fast]\ncommand = [\"a\", \"b\"]\n\n"
+    assert why_toml<Harness>(good.concat("timeout_s = 5")) == "ok"
+    assert why_toml<Harness>(good.concat("timeout_s = \"soon\""))
+        == "line 7 col 13: engines[\"fast\"].timeout_s: expected an unsigned integer in range, found text"
+    assert why_toml<Harness>("state_dir = \"s\"\n# a note\ndefault_engin = \"fast\"")
+        == "line 3 col 1: expected a known field, found `default_engin`"
+    assert why_toml<Harness>(good.concat("[engines.slow]\ntimeout_s = 1"))
+        == "line 7 col 2: engines[\"slow\"]: expected a field `command`"
+    assert why_toml<Harness>("state_dir = ") == "syntax 1:13"
+    // What's missing from the top of the document isn't on any line.
+    assert why_toml<Harness>("state_dir = \"s\"") == "expected a field `default_engine`"
+}
+
+@derive(sera.Model)
+pub struct Place { pub x: i8, pub y: i8 }
+
+@derive(sera.Model)
+pub struct Places {
+    pub a: Option<Place>
+    pub deep: Option<Map<str, Map<str, Place>>>
+    pub many: Vec<Place> = []
+    pub grid: Vec<Vec<i8>> = []
+    pub nest: Vec<Nested> = []
+}
+@derive(sera.Model)
+pub struct Nested { pub name: str, pub in: Vec<Place> = [] }
+
+test "every way to write a table in TOML has its line" {
+    // Dotted keys, inline tables, lists and quoted names.
+    assert why_toml<Places>("a.x = 1\na.y = true") == "line 2 col 7: a.y: expected a signed integer in range, found true"
+    assert why_toml<Places>("\na.x = 1") == "line 2 col 1: a: expected a field `y`"
+    assert why_toml<Places>("a = { x = 1, y = 200 }") == "line 1 col 18: a.y: expected a signed integer in range, found 200"
+    assert why_toml<Places>("a = { x = 1 }") == "line 1 col 5: a: expected a field `y`"
+    assert why_toml<Places>("grid = [\n  [1, 2], # two\n  [3,\n   4.5],\n]") == "line 4 col 4: grid[1][1]: expected a signed integer in range, found a float"
+    assert why_toml<Places>("[deep]\n\"é.b\" . c = { x = 1, y = \"\" }") == "line 2 col 26: deep[\"é.b\"][\"c\"].y: expected a signed integer in range, found text"
+    assert why_toml<Places>("deep = { b.c.x = 1, b.c.y = [] }") == "line 1 col 29: deep[\"b\"][\"c\"].y: expected a signed integer in range, found a sequence"
+    // A table that only its own tables mention, and one whose header comes later.
+    assert why_toml<Places>("[deep.b.c]\nx = 1") == "line 1 col 2: deep[\"b\"][\"c\"]: expected a field `y`"
+    assert why_toml<Places>("many = [1]") == "line 1 col 9: many[0]: expected a map, found 1"
+    assert why_toml<Places>("[many.b]\nx = 1") == "line 1 col 2: many: expected a sequence, found a map"
+    // Lists of tables, inside each other as well.
+    assert why_toml<Places>("[[many]]\nx = 1\ny = 2\n[[many]]\ny = 2\nx = []") == "line 6 col 5: many[1].x: expected a signed integer in range, found a sequence"
+    assert why_toml<Places>("[[many]]\nx = 1\ny = 2\n  [[many]]\ny = 2") == "line 4 col 5: many[1]: expected a field `x`"
+    let nest = "[[nest]]\nname = \"a\"\n[[nest.in]]\nx = 1\ny = 1\n[[nest]]\nname = \"b\"\n[[nest.in]]\nx = 1\ny = 1\n[[nest.in]]\nx = 1\n"
+    assert why_toml<Places>(nest.concat("y = 1")) == "ok"
+    assert why_toml<Places>(nest.concat("y = 999")) == "line 13 col 5: nest[1].in[1].y: expected a signed integer in range, found 999"
+    assert why_toml<Places>(nest) == "line 11 col 3: nest[1].in[1]: expected a field `y`"
+    assert why_toml<Places>("[[a]]\nx = 1") == "line 1 col 3: a: expected a map, found a sequence"
+    // Columns count characters, and a line can end in CR LF.
+    assert why_toml<Places>("# 😀\r\na = { \"x\" = 1, y = \"é\", z = \"😀\" }\r\n") == "line 2 col 20: a.y: expected a signed integer in range, found text"
+}
+
+@derive(sera.Model)
+pub struct Shown { pub width: u8, pub color: Option<Hue> }
+@derive(sera.Model)
+@sera.Model(tag: "kind")
+pub enum Hue { Plain, Mixed { red: u8 } }
+@derive(sera.Model)
+pub struct Panel { pub depth: u8, @sera.Model(flatten) pub shown: Shown }
+@derive(sera.Model)
+@sera.Model(deny_unknown_fields)
+pub struct Window { pub name: str, @sera.Model(flatten) pub inner: Panel, @sera.Model(flatten) pub hue: Hue }
+@derive(sera.Model)
+pub struct Windows { pub all: Vec<Window> = [], pub by: Map<u8, bool> = Map.new(), pub kind: Option<Kinds> }
+@derive(sera.Model)
+pub enum Kinds { One, Two { n: u8 } }
+
+test "merged fields and variants have their lines too" {
+    let start = "[[all]]\nname = \"n\"\nred = 1\nkind = \"Mixed\"\n"
+    assert why_toml<Windows>(start.concat("width = 1\ndepth = 2")) == "ok"
+    assert why_toml<Windows>(start.concat("depth = 2\nwidth = 300")) == "line 6 col 9: all[0].width: expected an unsigned integer in range, found 300"
+    assert why_toml<Windows>(start.concat("depth = 2\nwidth = 3\ncolor = { kind = \"Mixed\", red = -1 }"))
+        == "line 7 col 33: all[0].color.red: expected an unsigned integer in range, found -1"
+    assert why_toml<Windows>(start.concat("depth = 2")) == "line 1 col 3: all[0]: expected a field `width`"
+    assert why_toml<Windows>(start.concat("depth = 2\nwidth = 3\nwdith = 4")) == "line 7 col 1: all[0]: expected a known field, found `wdith`"
+    assert why_toml<Windows>("[[all]]\nname = \"n\"\ndepth = 1\nwidth = 1\nkind = \"Mxied\"") == "line 5 col 8: all[0].kind: expected a known variant, found `Mxied`"
+    assert why_toml<Windows>("kind = \"Three\"") == "line 1 col 8: kind: expected a known variant, found `Three`"
+    assert why_toml<Windows>("kind = { Two = { n = [] } }") == "line 1 col 22: kind.Two.n: expected an unsigned integer in range, found a sequence"
+    assert why_toml<Windows>("[by]\n1 = true\nx = false") == "line 3 col 1: by: expected an unsigned integer in range, found text"
+}
+
+/// A random document: lists and tables in each other, some of them merged.
+@derive(sera.Model, std.Draw)
+pub struct Grove { pub size: u8, pub rows: Vec<Vec<u8>>, pub trees: Vec<Trunk>, pub by: Map<str, Trunk>, @sera.Model(flatten) pub soil: Soil }
+@derive(sera.Model, std.Draw)
+pub struct Trunk { pub age: u8, pub leaf: Map<str, u8>, pub twigs: Vec<Twig>, @sera.Model(flatten) pub soil: Soil }
+@derive(sera.Model, std.Draw)
+pub struct Twig { pub long: u8, pub buds: Vec<u8> }
+@derive(sera.Model, std.Draw)
+pub struct Soil { pub wet: u8, pub layers: Vec<u8> }
+
+/// Copies the tokens, with 999 for number `at`, and answers how many numbers there are.
+priv fn spoil_number(tokens: [sera.Token], at: u64, mut out: sera.Tape) -> u64 {
+    let seen: u64 = 0
+    for i in 0..tokens.len() {
+        if tokens[i] is .Uint(_) {
+            seen += 1
+            if seen == at + 1 { out.put_u64(999); continue }
+        }
+        put_token(mut out, tokens[i])
+    }
+    seen
+}
+
+/// The same document with empty lines, notes, indents and CR LF between its lines.
+priv fn rough(text: str, mut t: std.Tape) -> str {
+    let out = ""
+    for line in text.split("\n") {
+        if t.pick(4) == 0 { out.push("# é 999 😀\r\n") }
+        if t.pick(4) == 0 { out.push("\n") }
+        if t.pick(3) == 0 { out.push("  ") }
+        out.push(line)
+        out.push(if t.pick(3) == 0 { "\r\n" } else { "\n" })
+    }
+    out
+}
+
+/// Where the value `999` is: after `= `, `[` or `, `, and not in a note.
+priv fn find_999(text: str) -> (u64, u64) {
+    let line: u64 = 0
+    for part in text.split("\n") {
+        line += 1
+        let col: u64 = 0
+        let trimmed = part.trim()
+        if trimmed.starts_with("#") { continue }
+        for i in 0..part.len() {
+            if part.byte(i) & 0xC0 != 0x80 { col += 1 }
+            if i + 3 <= part.len() && part.byte(i) == '9' && part.byte(i + 1) == '9' && part.byte(i + 2) == '9' { return (line, col) }
+        }
+    }
+    (0, 0)
+}
+
+test "invariant 25: an error in TOML has the line and column of the problem" (_seed: u64, mut t: std.Tape) {
+    let x: Grove = t.draw()
+    let tape = sera.to_tape(x)
+    if (sera_toml.encode(x)?).contains("999") { t.reject(); return }
+    let unused = sera.Tape.new()
+    let numbers = spoil_number(tape.view_of(), std.u64.MAX - 1, mut unused)
+    let spoiled = sera.Tape.new()
+    let _ = spoil_number(tape.view_of(), t.pick(numbers), mut spoiled)
+    let text = rough(sera_toml.encode(sera.from_tape<AnyToken>(move spoiled)?)?, mut t)
+    let why = try { let _ = sera_toml.decode<Grove>(text)?; sera.Bad { at: 0, expected: "" } } catch {
+        toml.Error { .. } => sera.Bad { at: 0, expected: "TOML" },
+        sera.Bad { at, path, expected, found, line, col } => sera.Bad { at, path: path.clone(), expected: expected.clone(), found: found.clone(), line, col },
+    }
+    let (line, col) = find_999(text)
+    assert why.found == "999"
+    assert (why.line, why.col) == (line, col)
+}
+
+/// Any tokens at all, as they are.
+pub struct AnyToken { priv tape: sera.Tape }
+impl sera.Model for AnyToken {
+    fn put(x: Self, mut out: sera.Tape) { for token in x.tape.view_of() { put_token(mut out, token) } }
+    fn take(mut c: sera.Cursor) -> AnyToken fails { sera.Bad } {
+        let tape = sera.Tape.new()
+        take_any(mut c, mut tape)?
+        AnyToken { tape }
+    }
+    fn absent(at: u64) -> AnyToken fails { sera.Bad } { fail sera.Bad { at, expected: "a required field" } }
+}
+priv fn take_any(mut c: sera.Cursor, mut out: sera.Tape) fails { sera.Bad } {
+    if (try c.take_text()).ok() is .Some(v) { out.put_text(v) }
+    else if (try c.take_u64(std.u64.MAX)).ok() is .Some(v) { out.put_u64(v) }
+    else if (try c.take_seq()).ok() is .Some(n) { out.put_seq(n); for _ in 0..n { take_any(mut c, mut out)? } }
+    else { let n = c.take_map()?; out.put_map(n); for _ in 0..2 * n { take_any(mut c, mut out)? } }
+}
