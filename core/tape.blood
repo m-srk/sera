@@ -21,21 +21,30 @@ pub enum Token {
 }
 
 /// Decoding a type from tokens failed. [[Bad.message]] says it in one line, such as
-/// `shapes[1].Circle.radius: expected a float, found text`.
+/// `shapes[1].Circle.radius: expected a float, found text`. When the line is known, it comes
+/// first: `line 7 col 13: port: expected ..`.
 @derive(Eq, Show)
 pub struct Bad {
-    /// A token index, not a byte offset.
+    /// A token index, not a byte offset. It's the value that's wrong, the name of a field that's
+    /// unknown or repeated, or the map that a field is missing from.
     pub at: u64
     /// Where in the data, such as `items[3].age`. Empty for the whole value.
     pub path: str = ""
     pub expected: str
     /// What was there instead. Empty when `expected` says it all.
     pub found: str = ""
+    /// Where in the text, counting from 1, or 0 when that isn't known. Columns count Unicode
+    /// characters. `sera_toml` fills these in.
+    pub line: u64 = 0
+    pub col: u64 = 0
 }
 
 pub fn Bad.message(b: Bad) -> str {
-    let out = b.path.clone()
-    if out != "" { out.push(": ") }
+    let out = if b.line == 0 { "" } else { "line ${b.line} col ${b.col}: " }
+    if b.path != "" {
+        out.push(b.path)
+        out.push(": ")
+    }
     out.push("expected ")
     out.push(b.expected)
     if b.found != "" {
@@ -51,7 +60,7 @@ pub fn Bad.within(b: Bad, step: str) -> Bad {
     let path = step.clone()
     if step != "" && b.path != "" && !b.path.starts_with("[") { path.push(".") }
     path.push(b.path)
-    Bad { at: b.at, path, expected: b.expected.clone(), found: b.found.clone() }
+    Bad { at: b.at, path, expected: b.expected.clone(), found: b.found.clone(), line: b.line, col: b.col }
 }
 
 /// Nesting limit while reading, so hostile input can't exhaust the stack.
@@ -112,12 +121,12 @@ pub struct Cursor {
     /// Reading a merged field: at this depth, unknown fields go to `rest` instead of being
     /// skipped. 0 is off.
     priv collect_at: u64
-    priv rest: Tape
+    priv rest: Held
 }
 
 pub fn Cursor.new(move tape: Tape) -> Cursor {
     let Tape { tokens, loose, .. } = move tape
-    Cursor { tokens, loose, at: 0, depth: 0, collect_at: 0, rest: Tape.new() }
+    Cursor { tokens, loose, at: 0, depth: 0, collect_at: 0, rest: Held.new() }
 }
 /// A failure at the next token, which it describes.
 @cold
@@ -260,6 +269,25 @@ pub fn Cursor.skip(mut c: Cursor) fails { Bad } {
 /// Whether the next token is `Text`.
 pub fn Cursor.at_text(c: Cursor) -> bool { c.at < c.tokens.len() && c.tokens[c.at] is .Text(_) }
 
+/// What kind of value comes next, as one bit: 1 for a bool, 2 an integer, 4 a float, 8 text, 16 a
+/// sequence and 32 a map. 0 for anything else. Derived code picks a variant with it.
+pub fn Cursor.next_kind(c: Cursor) -> u64 {
+    if c.at >= c.tokens.len() { return 0 }
+    match c.tokens[c.at] {
+        .Nil | .Bytes(_) => 0,
+        .Bool(_) => 1,
+        .Uint(_) | .Int(_) => 2,
+        .F32(_) | .F64(_) => 4,
+        .Text(_) => 8,
+        .Seq(_) => 16,
+        .Map(_) => 32,
+    }
+}
+
+/// The value at `at`, for an error.
+@cold
+pub fn Cursor.shown_at(c: Cursor, at: u64) -> str { if at < c.tokens.len() { shown(c.tokens[at]) } else { "" } }
+
 priv fn Cursor.after(c: Cursor, at: u64) -> u64 { after(c.tokens, at) }
 
 /// The index after the whole value at `at`.
@@ -300,6 +328,19 @@ pub fn Cursor.find_text(c: Cursor, key: str) -> str fails { Bad } {
     text
 }
 
+/// Where the value of the field `key` is, in the map that comes next. Only for an error.
+@cold
+pub fn Cursor.place_of(c: Cursor, key: str) -> u64 {
+    if c.at >= c.tokens.len() { return c.at }
+    let .Map(n) = c.tokens[c.at] else { return c.at }
+    let i = c.at + 1
+    for _ in 0..n {
+        if i < c.tokens.len() && c.tokens[i] is .Text(k) && k == key { return i + 1 }
+        i = c.after(i + 1)
+    }
+    c.at
+}
+
 /// On a loose tape, turns text that comes next into the number it spells, if it spells one. JSON,
 /// TOML and YAML only have text for keys.
 pub fn Cursor.key_to_number(mut c: Cursor) {
@@ -312,6 +353,68 @@ priv fn spelled(text: str) -> Option<Token> {
     if (try std.num.parse_u64(text)).ok() is .Some(v) { return .Some(.Uint(v)) }
     if (try std.num.parse_i64(text)).ok() is .Some(v) { return .Some(.Int(v)) }
     .None
+}
+
+// Limits on a field. Each looks at the next token without reading it. Null and a token of another
+// kind pass: reading the field then gives `.None` or the usual failure.
+
+/// Fails if the next token is a number outside the limits that are set, both inclusive.
+pub fn Cursor.check_number(c: Cursor, has_min: bool, min: i64, has_max: bool, max: i64) fails { Bad } {
+    if c.at >= c.tokens.len() { return }
+    let fits = match c.tokens[c.at] {
+        // It can be larger than an `i64` holds, so the limits are converted and not the value.
+        .Uint(v) => (!has_min || min <= 0 || v >= min.to_u64()) && (!has_max || (max >= 0 && v <= max.to_u64())),
+        .Int(v) => (!has_min || v >= min) && (!has_max || v <= max),
+        .F32(v) => in_range(v.to_f64(), has_min, min, has_max, max),
+        .F64(v) => in_range(v, has_min, min, has_max, max),
+        _ => true,
+    }
+    if !fits {
+        let range = if has_min && has_max { "from $min to $max" } else if has_min { "of at least $min" } else { "of at most $max" }
+        fail Bad { at: c.at, expected: "a number $range", found: shown(c.tokens[c.at]) }
+    }
+}
+
+/// The derive keeps a float's limits where `to_f64` is exact. NaN is in no range.
+priv fn in_range(v: f64, has_min: bool, min: i64, has_max: bool, max: i64) -> bool {
+    !v.is_nan() && (!has_min || v >= min.to_f64()) && (!has_max || v <= max.to_f64())
+}
+
+/// The same for the number of characters, if the next token is text.
+pub fn Cursor.check_text(c: Cursor, has_min: bool, min: u64, has_max: bool, max: u64) fails { Bad } {
+    if c.at >= c.tokens.len() { return }
+    let .Text(v) = c.tokens[c.at] else { return }
+    let n: u64 = 0
+    for _ in v.chars() { n += 1 }
+    if (has_min && n < min) || (has_max && n > max) { fail c.wrong_length("text", "character", n, has_min, min, has_max, max) }
+}
+
+/// The same for the number of items, if the next token starts a list.
+pub fn Cursor.check_items(c: Cursor, has_min: bool, min: u64, has_max: bool, max: u64) fails { Bad } {
+    if c.at >= c.tokens.len() { return }
+    let .Seq(n) = c.tokens[c.at] else { return }
+    if (has_min && n < min) || (has_max && n > max) { fail c.wrong_length("a list", "item", n, has_min, min, has_max, max) }
+}
+
+/// Such as `text of 1 to 80 characters`, or `a list of at most 1 item`.
+@cold
+priv fn Cursor.wrong_length(c: Cursor, what: str, unit: str, n: u64, has_min: bool, min: u64, has_max: bool, max: u64) -> Bad {
+    let range = if has_min && has_max { "$min to ${counted(max, unit)}" } else if has_min { "at least ${counted(min, unit)}" } else { "at most ${counted(max, unit)}" }
+    Bad { at: c.at, expected: "$what of $range", found: counted(n, unit) }
+}
+
+priv fn counted(n: u64, unit: str) -> str { if n == 1 { "$n $unit" } else { "$n ${unit}s" } }
+
+/// The number itself, unlike `describe`. A whole float looks the same as an integer, because some
+/// formats write it as one.
+@cold
+priv fn shown(t: Token) -> str {
+    let text = match t {
+        .F32(v) => if v.is_nan() { "NaN" } else { "$v" },
+        .F64(v) => if v.is_nan() { "NaN" } else { "$v" },
+        _ => describe(t),
+    }
+    if text.ends_with(".0") { text[0..text.len() - 2].clone() } else { text }
 }
 
 // Merged fields (`flatten`). Public only because derived code gets here through `sera.internal`.
@@ -365,30 +468,59 @@ pub fn Tape.merge(mut t: Tape, head: u64, name: str, move from: Tape) {
     }
 }
 
-/// Moves the value that comes next into the open map at the start of `to`, under `key`.
-pub fn Cursor.move_field(mut c: Cursor, mut to: Tape, key: str) fails { Bad } {
+/// Fields that were set aside while reading, for the merged ones to read: nothing, or one map.
+pub struct Held {
+    priv tape: Tape
+    /// Where each token was, so that an error can say so.
+    priv origins: Vec<u64>
+}
+
+pub fn Held.new() -> Held { Held { tape: Tape.new(), origins: [] } }
+
+/// Starts the map, if there's none yet. `at` stands in for where it was.
+priv fn Held.open(mut h: Held, at: u64) {
+    if h.tape.tokens.len() > 0 { return }
+    let _ = h.tape.open_map(0)
+    h.origins.push(at)
+}
+
+/// Moves the value that comes next into `to`, under `key`, which was just taken.
+pub fn Cursor.move_field(mut c: Cursor, mut to: Held, key: str) fails { Bad } {
     if c.at >= c.tokens.len() { fail c.bad("a value") }
-    if to.tokens.len() == 0 { let _ = to.open_map(0) }
-    to.put_text(key)
+    to.open(c.at - 1)
+    to.tape.put_text(key)
+    to.origins.push(c.at - 1)
     let end = c.after(c.at)
     while c.at < end {
-        to.tokens.push(std.mem.replace(mut c.tokens[c.at], .Nil))
+        to.origins.push(c.at)
+        to.tape.tokens.push(std.mem.replace(mut c.tokens[c.at], .Nil))
         c.at += 1
     }
-    to.grow(0)
+    to.tape.grow(0)
 }
 
 priv fn Cursor.is_collecting(c: Cursor) -> bool { c.collect_at != 0 && c.collect_at == c.depth }
 
+/// Whether the value that's being read is a merged field. True only right after its `enter`.
+pub fn Cursor.is_merged(c: Cursor) -> bool { c.is_collecting() }
+
 /// Reads a merged field from the fields in `extra`, and leaves the ones it doesn't know there.
-pub fn take_merged<T: Model>(c: Cursor, mut extra: Tape) -> T fails { Bad } {
-    let mine = std.mem.replace(mut extra, Tape.new())
-    if mine.tokens.len() == 0 { let _ = mine.open_map(0) }
-    let sub = Cursor { tokens: mine.tokens, loose: c.loose, at: 0, depth: c.depth, collect_at: c.depth + 1, rest: Tape.new() }
+/// `start` is the map that it's merged into.
+pub fn take_merged<T: Model>(c: Cursor, mut extra: Held, start: u64) -> T fails { Bad } {
+    let mine = std.mem.replace(mut extra, Held.new())
+    mine.open(start)
+    let Held { tape, origins } = move mine
+    // Something missing from the merged fields is missing from the map they're merged into.
+    origins[0] = start
+    let sub = Cursor { tokens: tape.tokens, loose: c.loose, at: 0, depth: c.depth, collect_at: c.depth + 1, rest: Held.new() }
     let value: T = try { Model.take<T>(mut sub)? } catch {
-        Bad { path, expected, found, .. } => fail Bad { at: c.at, path: path.clone(), expected: expected.clone(), found: found.clone() },
+        Bad { at, path, expected, found, .. } => {
+            let was = if at < origins.len() { origins[at] } else { start }
+            fail Bad { at: was, path: path.clone(), expected: expected.clone(), found: found.clone() }
+        },
     }
-    extra = std.mem.replace(mut sub.rest, Tape.new())
+    extra = std.mem.replace(mut sub.rest, Held.new())
+    for i in 0..extra.origins.len() { extra.origins[i] = origins[extra.origins[i]] }
     value
 }
 
@@ -396,22 +528,22 @@ pub fn take_merged<T: Model>(c: Cursor, mut extra: Tape) -> T fails { Bad } {
 /// skipped.
 pub fn Cursor.unknown(mut c: Cursor, key: str, strict: bool) fails { Bad } {
     if c.is_collecting() {
-        let rest = std.mem.replace(mut c.rest, Tape.new())
+        let rest = std.mem.replace(mut c.rest, Held.new())
         c.move_field(mut rest, key)?
         c.rest = rest
         return
     }
-    if strict { fail Bad { at: c.at, expected: "a known field", found: "`$key`" } }
+    if strict { fail Bad { at: c.at - 1, expected: "a known field", found: "`$key`" } }
     c.skip()?
 }
 
 /// What's left after the merged fields were read.
-pub fn Cursor.leftover(mut c: Cursor, move extra: Tape, strict: bool) fails { Bad } {
-    if extra.tokens.len() < 2 { return }
+pub fn Cursor.leftover(mut c: Cursor, move extra: Held, strict: bool) fails { Bad } {
+    if extra.tape.tokens.len() < 2 { return }
     if c.is_collecting() {
-        if c.rest.tokens.len() == 0 { let _ = c.rest.open_map(0) }
-        c.rest.merge(0, "", move extra)
+        // `rest` is still empty: a type with merged fields holds on to every field it doesn't know.
+        c.rest = move extra
         return
     }
-    if strict && extra.tokens[1] is .Text(key) { fail Bad { at: c.at, expected: "a known field", found: "`$key`" } }
+    if strict && extra.tape.tokens[1] is .Text(key) { fail Bad { at: extra.origins[1], expected: "a known field", found: "`$key`" } }
 }

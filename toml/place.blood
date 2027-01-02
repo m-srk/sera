@@ -1,0 +1,147 @@
+/// Finds the line and column of a token, so that an error can name them.
+///
+/// The tokens don't say where they came from, because nearly every document is read without an
+/// error and shouldn't pay for it. When reading fails, the text is parsed a second time into Blood's
+/// syntax tree, which knows where everything is.
+namespace sera_toml
+
+/// One step down from a value: to a field, or to an item of a list.
+priv enum Step { Field(str), Item(u64) }
+
+/// Where a token is: the steps to its value, and whether it's the name of a field or the value.
+priv struct Address { steps: Vec<Step>, is_name: bool }
+
+/// The same failure with its line and column. Without them if they can't be told, as for a field
+/// that's missing from the top of the document: that isn't on any line.
+@cold
+priv fn placed(b: sera.Bad, root: toml.Value, text: str) -> sera.Bad {
+    let left = b.at
+    let steps: Vec<Step> = []
+    let is_name = find_token(root, mut left, mut steps) ?? return b.clone()
+    if steps.len() == 0 { return b.clone() }
+    let bytes = std.bytes.of_str(text)
+    let doc = try { toml.parse_cst_bytes_with(bytes.view_of(), .V1_1)? } catch { _ => return b.clone() }
+    let offset = offset_of(doc, Address { steps, is_name }) ?? return b.clone()
+    let (line, col) = line_and_col(text, offset)
+    sera.Bad { at: b.at, path: b.path.clone(), expected: b.expected.clone(), found: b.found.clone(), line, col }
+}
+
+/// Counts the tokens the way `read` puts them, until `left` is used up. Answers whether the token
+/// is a field's name, and leaves the way to it in `steps`.
+priv fn find_token(v: toml.Value, mut left: u64, mut steps: Vec<Step>) -> Option<bool> {
+    if left == 0 { return .Some(false) }
+    left -= 1
+    match v {
+        .Array { items } => {
+            for i in 0..items.len() {
+                steps.push(.Item(i))
+                if find_token(items[i], mut left, mut steps) is .Some(is_name) { return .Some(is_name) }
+                steps.truncate(steps.len() - 1)
+            }
+        },
+        .Table { entries } => {
+            for e in entries {
+                steps.push(.Field(e.key.clone()))
+                if left == 0 { return .Some(true) }
+                left -= 1
+                if find_token(e.value, mut left, mut steps) is .Some(is_name) { return .Some(is_name) }
+                steps.truncate(steps.len() - 1)
+            }
+        },
+        _ => {},
+    }
+    .None
+}
+
+priv fn is_field(step: Step, name: str) -> bool { step is .Field(f) && f == name }
+priv fn is_item(step: Step, index: u64) -> bool { step is .Item(i) && i == index }
+
+/// Where the address is in the text. A table can have no place of its own, as `a` in `[a.b]` or in
+/// `a.b = 1`. Then it's the first place that mentions it.
+priv fn offset_of(doc: toml.CstDoc, a: Address) -> Option<u64> {
+    let mention: Option<u64> = .None
+    for section in doc.sections {
+        // How much of the address the header covers. `ends` is when the address stops first.
+        let at: u64 = 0
+        let ends = false
+        let fits = true
+        for part in section.addr {
+            if at == a.steps.len() { ends = true; break }
+            if !is_field(a.steps[at], part.key) { fits = false; break }
+            at += 1
+            if part.aot_index is .Some(index) {
+                if at == a.steps.len() { ends = true; break }
+                if !is_item(a.steps[at], index) { fits = false; break }
+                at += 1
+            }
+        }
+        if !fits { continue }
+        if ends {
+            if mention.is_none() { mention = .Some(header_start(section)) }
+            continue
+        }
+        if at == a.steps.len() { return .Some(header_start(section)) }
+        for item in section.items {
+            let .Entry { entry } = item else { continue }
+            match in_entry(entry.keys, entry.key_span, entry.value, entry.value_span, a, at) {
+                .Exact(offset) => return .Some(offset),
+                .Mention(offset) => if mention.is_none() { mention = .Some(offset) },
+                .No => {},
+            }
+        }
+    }
+    mention
+}
+
+priv fn header_start(section: toml.CstSection) -> u64 {
+    if section.header_keys.len() == 0 { section.start_offset } else { section.header_keys[0].span.start }
+}
+
+priv enum Hit { Exact(u64), Mention(u64), No }
+
+/// Looks for the steps from `at` on in `keys = value`.
+priv fn in_entry(keys: Vec<toml.KeySegment>, key_span: toml.Span, value: toml.CstValue, value_span: toml.Span, a: Address, at: u64) -> Hit {
+    let here = at
+    for key in keys {
+        if here == a.steps.len() { return .Mention(key_span.start) }
+        if !is_field(a.steps[here], key.name) { return .No }
+        here += 1
+    }
+    if here == a.steps.len() { return .Exact(if a.is_name { key_span.start } else { value_span.start }) }
+    in_value(value, a, here)
+}
+
+priv fn in_value(value: toml.CstValue, a: Address, at: u64) -> Hit {
+    match value {
+        .Scalar { .. } => .No,
+        .Array { arr } => {
+            let .Item(index) = a.steps[at] else { return .No }
+            if index >= arr.items.len() { return .No }
+            if at + 1 == a.steps.len() { return .Exact(arr.items[index].value_span.start) }
+            in_value(arr.items[index].value, a, at + 1)
+        },
+        .InlineTable { table } => {
+            let mention: Hit = .No
+            for e in table.entries {
+                match in_entry(e.keys, e.key_span, e.value, e.value_span, a, at) {
+                    .Exact(offset) => return .Exact(offset),
+                    .Mention(offset) => if mention is .No { mention = .Mention(offset) },
+                    .No => {},
+                }
+            }
+            mention
+        },
+    }
+}
+
+/// Both count from 1. A column is a Unicode character, as in `toml.Error`.
+priv fn line_and_col(text: str, offset: u64) -> (u64, u64) {
+    let line: u64 = 1
+    let col: u64 = 1
+    for i in 0..offset {
+        if i >= text.len() { break }
+        if text.byte(i) == '\n' { line += 1; col = 1 }
+        else if text.byte(i) & 0xC0 != 0x80 { col += 1 }
+    }
+    (line, col)
+}

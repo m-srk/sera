@@ -170,11 +170,14 @@ priv fn put_float(mut out: std.bytes.Bytes, v: f64) {
 }
 
 /// Reads a TOML document. A date or time is read as text, exactly as written.
+///
+/// A `sera.Bad` has the line and column of what's wrong: the value, the name of an unknown field,
+/// or the header of the table that misses a field.
 pub fn decode<T: sera.Model>(text: str) -> T fails { toml.Error, sera.Bad } {
     let root = toml.parse(text)?
     let tape = sera.Tape.loose()
     read(root, mut tape)
-    sera.from_tape<T>(move tape)?
+    try { sera.from_tape<T>(move tape)? } catch { b => fail placed(b, root, text) }
 }
 
 /// Recursion is bounded: `toml.parse` refuses text that nests too deep.
